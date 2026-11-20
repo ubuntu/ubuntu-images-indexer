@@ -596,7 +596,8 @@ func (v *View) ensureLocked() {
 
 // latestOverlayLocked builds the canonical layout's virtual latest folder. It
 // contains each product's newest release, plus codename-based aliases of that
-// release's artifacts. The aliases live only in this overlay, never in the real
+// release's artifacts. When the same artifact was rebuilt, only its newest
+// serial appears. The aliases live only in this overlay, never in the real
 // release directories. latestRoots keeps the "latest" symlinks of each series
 // container.
 func (v *View) latestOverlayLocked(objects map[string]canonicalObject) (latestRoots map[string]string, latestObjects map[string]canonicalObject, latestLinks map[string]string) {

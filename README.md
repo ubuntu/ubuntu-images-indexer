@@ -50,6 +50,55 @@ go build ./cmd/ubimi
 Building requires a C toolchain (cgo), because the rsync support pulls in the
 `gokrazy/rsync` dependency chain (see below).
 
+## Importing cdimage.ubuntu.com
+
+`cmd/cdimage-sync` is a separate one-shot importer for released
+`cdimage.ubuntu.com` artifacts. It inventories the source tree with `rsync`,
+downloads changed or missing files over HTTP, translates them into the canonical
+`{release}/{product}/{artifact}` layout, reads ISO serials from `.disk/info` with
+`bsdtar`, and uploads the canonical objects with `swift upload`. ubimi itself
+stays read-only and continues to serve the canonical tree through its layouts.
+
+The sync is add-only: it never deletes or updates an existing canonical object.
+A second run is therefore idempotent, and a rebuilt image with a new serial
+becomes a new object while the old one is kept. The vfs serves the newest release
+and serial on every shared legacy path.
+
+```sh
+# Prerequisites: rsync, bsdtar (libarchive-tools) and the swift client.
+go build ./cmd/cdimage-sync
+./cdimage-sync -config config.toml -dry-run
+./cdimage-sync -config config.toml
+```
+
+Configuration lives in the `[cdimage_sync]` section and reuses the `[storage]`
+credentials:
+
+```toml
+[cdimage_sync]
+rsync_url   = "rsync://cdimage.ubuntu.com/cdimage"
+http_url    = "https://cdimage.ubuntu.com"
+work_dir    = "/var/tmp/cdimage-sync"
+concurrency = 4
+dry_run     = false
+verify      = true
+bsdtar      = "bsdtar"
+swift       = "swift"
+rsync       = "rsync"
+```
+
+Useful flags:
+
+- `-dry-run` prints the target plan without downloading or uploading (ISO
+  serials in this mode are the best-effort mtime values);
+- `-json` emits a machine-readable plan/summary;
+- `-verify`/`-verify=false` overrides post-upload vfs verification;
+- `-limit` and `-filter` narrow a debugging run.
+
+Exit status is `0` when every target already existed or was uploaded and
+verified, `1` when one or more targets failed, and `2` for configuration or usage
+errors.
+
 ## rsync listener
 
 ubimi can optionally also speak the rsync daemon protocol

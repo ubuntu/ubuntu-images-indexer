@@ -171,10 +171,10 @@ func TestParseArtifact(t *testing.T) {
 		{"linux", Artifact{}, false},
 		{"amd64/linux", Artifact{}, false},
 		{"24.04/ubuntu", Artifact{}, false},
-		{"ubuntu_desktop_24.04.3_amd64.iso", Artifact{}, false},         // no build date
-		{"ubuntu_desktop_amd64_20240418.iso", Artifact{}, false},        // no version
-		{"ubuntu_desktop_24.04.3_20240418.iso", Artifact{}, false},      // no architecture
-		{"ubuntu_desktop_24.04.3_amd64_2024041.iso", Artifact{}, false},  // truncated date
+		{"ubuntu_desktop_24.04.3_amd64.iso", Artifact{}, false},            // no build date
+		{"ubuntu_desktop_amd64_20240418.iso", Artifact{}, false},           // no version
+		{"ubuntu_desktop_24.04.3_20240418.iso", Artifact{}, false},         // no architecture
+		{"ubuntu_desktop_24.04.3_amd64_2024041.iso", Artifact{}, false},    // truncated date
 		{"ubuntu_desktop_24.04.3_amd64_20240418-x.iso", Artifact{}, false}, // bad build counter
 		{"ubuntu_desktop_24.04.3_arm64+_20240418.iso", Artifact{}, false},  // empty arch variant
 		{"ubuntu_desktop_24.04.3_AMD64_20240418.iso", Artifact{}, false},

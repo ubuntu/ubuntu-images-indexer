@@ -3,8 +3,8 @@
 // series codename) and names each object {release}/{product}/{path}, where
 // release is a versioned release such as 24.04.3 or a named milestone such as
 // "24.04-beta". Artifact file names are made of underscore-separated fields
-// ({project}[_{subproject}]_{version}_{arch}_{YYYYMMDD}{ext}), so the project,
-// optional subproject, architecture and build date are part of the parsed
+// ({project}[_{subproject}]_{version}_{arch}_{serial}{ext}), so the project,
+// optional subproject, architecture and build serial are part of the parsed
 // model. This package parses those names into a semantic model so callers can
 // reason about series, point releases, products, artifacts and architectures
 // instead of raw strings.

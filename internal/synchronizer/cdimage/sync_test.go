@@ -1,0 +1,510 @@
+package cdimage
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ubuntu/ubimi/internal/index"
+	"github.com/ubuntu/ubimi/internal/storage"
+	"github.com/ubuntu/ubimi/internal/vfs"
+)
+
+// dirStorage is a read-only Storage over a directory tree, standing in for
+// Swift. Object names are paths relative to the container directory.
+type dirStorage struct {
+	root string
+}
+
+func (d dirStorage) Containers(context.Context) ([]string, error) {
+	entries, err := os.ReadDir(d.root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var names []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			names = append(names, entry.Name())
+		}
+	}
+	return names, nil
+}
+
+func (d dirStorage) List(_ context.Context, container string, fn func(storage.Object) error) error {
+	root := filepath.Join(d.root, container)
+	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		return fn(storage.Object{Name: filepath.ToSlash(rel), Size: info.Size(), LastModified: info.ModTime()})
+	})
+}
+
+func (d dirStorage) Stat(_ context.Context, container, object string) (storage.Object, bool, error) {
+	path := filepath.Join(d.root, container, filepath.FromSlash(object))
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return storage.Object{}, false, nil
+		}
+		return storage.Object{}, false, err
+	}
+	if info.IsDir() {
+		return storage.Object{}, false, nil
+	}
+	return storage.Object{Name: object, Size: info.Size(), LastModified: info.ModTime()}, true, nil
+}
+
+func (d dirStorage) Open(_ context.Context, container, object string, offset int64) (io.ReadCloser, error) {
+	f, err := os.Open(filepath.Join(d.root, container, filepath.FromSlash(object)))
+	if err != nil {
+		return nil, err
+	}
+	if offset > 0 {
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			f.Close()
+			return nil, err
+		}
+	}
+	return f, nil
+}
+
+func (d dirStorage) URL(container, object string) string {
+	return "https://store/" + container + "/" + object
+}
+
+type testSource struct {
+	content string
+	mtime   time.Time
+}
+
+type testEnv struct {
+	t           *testing.T
+	dir         string
+	store       dirStorage
+	httpBase    string
+	requests    *atomic.Int64
+	swiftLog    string
+	workDir     string
+	listingPath string
+	files       map[string]testSource
+}
+
+func newTestEnv(t *testing.T) *testEnv {
+	t.Helper()
+	dir := t.TempDir()
+	env := &testEnv{
+		t:           t,
+		dir:         dir,
+		store:       dirStorage{root: filepath.Join(dir, "store")},
+		workDir:     filepath.Join(dir, "work"),
+		swiftLog:    filepath.Join(dir, "swift.log"),
+		listingPath: filepath.Join(dir, "listing"),
+		files:       make(map[string]testSource),
+	}
+	env.requests = new(atomic.Int64)
+	env.seedCanonical()
+	env.writeScript("rsync", fmt.Sprintf("#!/bin/sh\ncat %q\n", env.listingPath))
+	env.writeScript("bsdtar", `#!/bin/sh
+case "$3" in
+  *ubuntu-24.04.5-desktop-amd64.iso)
+    echo 'Ubuntu 24.04.5 "Noble Numbat" Release amd64 (20260423.1)'
+    ;;
+  *ubuntu-26.04-live-server-amd64.iso)
+    echo 'Ubuntu-Server 26.04 "Resolute Raccoon" Release amd64 (20260418)'
+    ;;
+  *)
+    echo "unexpected bsdtar input: $3" >&2
+    exit 1
+    ;;
+esac
+`)
+	env.writeScript("swift", fmt.Sprintf(`#!/bin/sh
+set -e
+echo "$@" >> %q
+container="$2"
+file="$3"
+object="$5"
+dst=%q/"$container"/"$object"
+mkdir -p "$(dirname "$dst")"
+cp "$file" "$dst"
+`, env.swiftLog, env.store.root))
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		env.requests.Add(1)
+		source, ok := env.files[strings.TrimPrefix(r.URL.Path, "/")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, source.content)
+	}))
+	t.Cleanup(srv.Close)
+	env.httpBase = srv.URL
+
+	oldPath := os.Getenv("PATH")
+	if err := os.Setenv("PATH", filepath.Join(dir, "bin")+":"+oldPath); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Setenv("PATH", oldPath) })
+	return env
+}
+
+func (e *testEnv) writeScript(name, body string) {
+	e.t.Helper()
+	path := filepath.Join(e.dir, "bin", name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *testEnv) add(path, content string, mtime time.Time) {
+	e.files[path] = testSource{content: content, mtime: mtime}
+}
+
+func (e *testEnv) seedCanonical() {
+	// Seed one object per series so the catalog can resolve version-keyed
+	// source directories. The old desktop build also exercises serial-aware
+	// newest-wins selection in the vfs.
+	e.seed("noble", "24.04/ubuntu/ubuntu_desktop_24.04_amd64_20240101.iso", "catalog noble")
+	e.seed("noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20250101.iso", "old desktop build")
+	e.seed("resolute", "26.04/ubuntu/ubuntu_desktop_26.04_amd64_20260101.iso", "catalog resolute")
+}
+
+func (e *testEnv) seed(container, object, content string) {
+	e.t.Helper()
+	path := filepath.Join(e.store.root, container, filepath.FromSlash(object))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *testEnv) listing() string {
+	var b strings.Builder
+	for path, source := range e.files {
+		fmt.Fprintf(&b, "-rw-r--r-- %10d %s %s\n", len(source.content), source.mtime.UTC().Format("2006/01/02 15:04:05"), path)
+	}
+	return b.String()
+}
+
+func (e *testEnv) config(dryRun bool) Config {
+	return Config{
+		RsyncURL:    "rsync://example/cdimage",
+		HTTPURL:     e.httpBase,
+		WorkDir:     e.workDir,
+		Concurrency: 2,
+		DryRun:      dryRun,
+		Verify:      true,
+		Bsdtar:      "bsdtar",
+		Swift:       "swift",
+		Rsync:       "rsync",
+	}
+}
+
+func (e *testEnv) sync(ctx context.Context, dryRun bool) (Summary, error) {
+	if err := os.WriteFile(e.listingPath, []byte(e.listing()), 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+	idx := index.New()
+	syncer := New(e.config(dryRun), e.store, idx)
+	syncer.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	return syncer.Run(ctx)
+}
+
+func TestSyncEndToEnd(t *testing.T) {
+	env := newTestEnv(t)
+	at := time.Date(2026, 4, 23, 10, 0, 0, 0, time.UTC)
+
+	desktop := "desktop image bytes"
+	server := "server image bytes"
+	netboot := "netboot tarball"
+	core := "core image"
+	manifest := "manifest bytes"
+	env.add("ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", desktop, at)
+	env.add("ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso.manifest", manifest, at)
+	env.add("ubuntu/releases/24.04/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz", netboot, at)
+	env.add("ubuntu/releases/24.04/release/SHA256SUMS", sumsFor(map[string]string{
+		"ubuntu-24.04.5-desktop-amd64.iso":             desktop,
+		"ubuntu-24.04.5-desktop-amd64.iso.manifest":    manifest,
+		"ubuntu-24.04.5-netboot-arm64+largemem.tar.gz": netboot,
+	}), at)
+	env.add("ubuntu/releases/24.04/release/SHA256SUMS.gpg", "signed sums", at)
+	env.add("ubuntu/releases/26.04/release/ubuntu-26.04-live-server-amd64.iso", server, at)
+	env.add("ubuntu/releases/26.04/release/SHA256SUMS", sumsFor(map[string]string{
+		"ubuntu-26.04-live-server-amd64.iso": server,
+	}), at)
+	coreAt := time.Date(2026, 10, 15, 10, 0, 0, 0, time.UTC)
+	env.add("ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz", core, coreAt)
+	env.add("ubuntu-core/24/stable/20261015.1/SHA256SUMS", sumsFor(map[string]string{
+		"ubuntu-core-24-amd64.img.xz": core,
+	}), coreAt)
+
+	summary, err := env.sync(context.Background(), false)
+	if err != nil {
+		t.Fatalf("sync: %v\n%+v", err, summary)
+	}
+	if summary.Failed != 0 || summary.Uploaded == 0 {
+		t.Errorf("summary = %+v; want successful uploads", summary)
+	}
+
+	// Expected canonical objects exist in the fake store.
+	wantObjects := []struct{ container, object, content string }{
+		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso", desktop},
+		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.manifest", manifest},
+		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.sha256", sumsFor(map[string]string{
+			"ubuntu-24.04.5-desktop-amd64.iso":             desktop,
+			"ubuntu-24.04.5-desktop-amd64.iso.manifest":    manifest,
+			"ubuntu-24.04.5-netboot-arm64+largemem.tar.gz": netboot,
+		})},
+		{"noble", "24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem_20260423.tar.gz", netboot},
+		{"resolute", "26.04/ubuntu-server/ubuntu-server_live_26.04_amd64_20260418.iso", server},
+		{"noble", "24.04/ubuntu-core/ubuntu_core_24_amd64_20261015.img.xz", core},
+	}
+	for _, want := range wantObjects {
+		path := filepath.Join(env.store.root, want.container, filepath.FromSlash(want.object))
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Errorf("missing %s/%s: %v", want.container, want.object, err)
+			continue
+		}
+		if string(b) != want.content {
+			t.Errorf("%s/%s = %q; want %q", want.container, want.object, b, want.content)
+		}
+	}
+
+	// The vfs resolves every mirrored source path, including the synthetic
+	// folder checksum, core's dated alias and the server released projection.
+	idx := index.New()
+	if err := idx.Refresh(context.Background(), env.store); err != nil {
+		t.Fatal(err)
+	}
+	view := vfs.NewCatalog(idx).View(context.Background(), env.store, vfs.LayoutCDImage)
+	checks := []struct{ source, container, object string }{
+		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso"},
+		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz", "noble", "24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem_20260423.tar.gz"},
+		{"ubuntu/releases/26.04/release/ubuntu-26.04-live-server-amd64.iso", "resolute", "26.04/ubuntu-server/ubuntu-server_live_26.04_amd64_20260418.iso"},
+		{"ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz", "noble", "24.04/ubuntu-core/ubuntu_core_24_amd64_20261015.img.xz"},
+	}
+	for _, check := range checks {
+		container, object, ok := view.Resolve(check.source)
+		if !ok || container != check.container || object != check.object {
+			t.Errorf("Resolve(%q) = %q, %q, %v; want %q, %q", check.source, container, object, ok, check.container, check.object)
+		}
+	}
+	if container, object, ok := view.Resolve("ubuntu/releases/24.04/release/SHA256SUMS"); !ok || container != "noble" || !strings.HasSuffix(object, ".iso.sha256") {
+		t.Errorf("SHA256SUMS alias = %q, %q, %v", container, object, ok)
+	}
+	if container, object, ok := view.Resolve("ubuntu-core/24/stable/current/SHA256SUMS"); !ok || container != "noble" || !strings.HasSuffix(object, ".img.xz.sha256") {
+		t.Errorf("core SHA256SUMS alias = %q, %q, %v", container, object, ok)
+	}
+
+	// A second run is add-only: everything is already present. ISOs are still
+	// downloaded to read .disk/info, but nothing is uploaded.
+	swiftBefore, err := os.ReadFile(env.swiftLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary2, err := env.sync(context.Background(), false)
+	if err != nil {
+		t.Fatalf("second sync: %v", err)
+	}
+	if summary2.Uploaded != 0 || summary2.Existing != summary2.Targets || summary2.Targets == 0 {
+		t.Errorf("second summary = %+v; want all existing", summary2)
+	}
+	swiftAfter, err := os.ReadFile(env.swiftLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(swiftAfter) != string(swiftBefore) {
+		t.Error("second run uploaded an object")
+	}
+
+	// Dry-run plans without touching HTTP or swift.
+	requests := env.requests.Load()
+	summary3, err := env.sync(context.Background(), true)
+	if err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	if !summary3.DryRun || summary3.Planned == 0 || summary3.Uploaded != 0 {
+		t.Errorf("dry summary = %+v", summary3)
+	}
+	if got := env.requests.Load(); got != requests {
+		t.Errorf("dry-run made %d HTTP requests", got-requests)
+	}
+	drySwift, err := os.ReadFile(env.swiftLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(drySwift) != string(swiftBefore) {
+		t.Error("dry-run invoked swift upload")
+	}
+}
+
+// TestSyncMultipleSerials checks that a newer build of an existing release is
+// added while the old object is kept, and that the vfs serves the newer one.
+// TestSyncEmptyStore checks a first sync against an empty store: the source's
+// codename directory teaches the translator the codename for the numeric
+// release directory, and ubuntu-core resolves through the same series.
+func TestSyncEmptyStore(t *testing.T) {
+	env := newTestEnv(t)
+	if err := os.RemoveAll(env.store.root); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 4, 23, 10, 0, 0, 0, time.UTC)
+	desktop := "desktop bytes"
+	sums := sumsFor(map[string]string{"ubuntu-24.04.5-desktop-amd64.iso": desktop})
+	core := "core bytes"
+	coreSums := sumsFor(map[string]string{"ubuntu-core-24-amd64.img.xz": core})
+	for _, dir := range []string{"24.04", "noble"} {
+		env.add("ubuntu/releases/"+dir+"/release/ubuntu-24.04.5-desktop-amd64.iso", desktop, at)
+		env.add("ubuntu/releases/"+dir+"/release/SHA256SUMS", sums, at)
+	}
+	env.add("ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz", core, at)
+	env.add("ubuntu-core/24/stable/20261015.1/SHA256SUMS", coreSums, at)
+
+	summary, err := env.sync(context.Background(), false)
+	if err != nil {
+		t.Fatalf("sync: %v\n%+v", err, summary)
+	}
+	if summary.Uploaded == 0 || summary.Failed != 0 {
+		t.Errorf("summary = %+v", summary)
+	}
+	// Both source directories canonicalise to one object.
+	desktopPath := filepath.Join(env.store.root, "noble", "24.04.5", "ubuntu", "ubuntu_desktop_24.04.5_amd64_20260423-1.iso")
+	if b, err := os.ReadFile(desktopPath); err != nil || string(b) != desktop {
+		t.Errorf("desktop object = %q, %v", b, err)
+	}
+	corePath := filepath.Join(env.store.root, "noble", "24.04", "ubuntu-core", "ubuntu_core_24_amd64_20260423.img.xz")
+	if b, err := os.ReadFile(corePath); err != nil || string(b) != core {
+		t.Errorf("core object = %q, %v", b, err)
+	}
+}
+
+func TestSyncMultipleSerials(t *testing.T) {
+	env := newTestEnv(t)
+	at := time.Date(2026, 4, 23, 10, 0, 0, 0, time.UTC)
+	desktop := "new desktop bytes"
+	env.add("ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", desktop, at)
+	env.add("ubuntu/releases/24.04/release/SHA256SUMS", sumsFor(map[string]string{
+		"ubuntu-24.04.5-desktop-amd64.iso": desktop,
+	}), at)
+
+	summary, err := env.sync(context.Background(), false)
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if summary.Uploaded == 0 {
+		t.Fatalf("summary = %+v; want uploads", summary)
+	}
+
+	// The old build seeded by newTestEnv is still present.
+	oldPath := filepath.Join(env.store.root, "noble", "24.04.5", "ubuntu", "ubuntu_desktop_24.04.5_amd64_20250101.iso")
+	if _, err := os.Stat(oldPath); err != nil {
+		t.Errorf("old build was removed: %v", err)
+	}
+
+	idx := index.New()
+	if err := idx.Refresh(context.Background(), env.store); err != nil {
+		t.Fatal(err)
+	}
+	view := vfs.NewCatalog(idx).View(context.Background(), env.store, vfs.LayoutCDImage)
+	_, object, ok := view.Resolve("ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso")
+	if !ok || object != "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso" {
+		t.Errorf("resolved object = %q, %v; want the newer serial", object, ok)
+	}
+}
+
+type recordRunner struct {
+	name string
+	args []string
+}
+
+func (r *recordRunner) Output(context.Context, string, ...string) ([]byte, error) {
+	return nil, nil
+}
+
+func (r *recordRunner) Run(_ context.Context, name string, args ...string) error {
+	r.name = name
+	r.args = append([]string(nil), args...)
+	return nil
+}
+
+func TestUploadCommand(t *testing.T) {
+	runner := &recordRunner{}
+	s := New(Config{SwiftArgs: []string{"--segment-size", "1073741824"}}, nil, nil)
+	s.Runner = runner
+	target := Target{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso"}
+	if err := s.upload(context.Background(), target, "/tmp/image.iso"); err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+	want := []string{"upload", "noble", "/tmp/image.iso", "--object-name", target.Object, "--segment-size", "1073741824"}
+	if runner.name != "swift" || !slices.Equal(runner.args, want) {
+		t.Errorf("upload command = %s %v; want swift %v", runner.name, runner.args, want)
+	}
+}
+
+func TestFilterIncludeExclude(t *testing.T) {
+	s := &Syncer{Config: Config{
+		Include: []string{"*/releases/*/release/*"},
+		Exclude: []string{"*/releases/*/release/skip*"},
+	}}
+	files := []SourceFile{
+		{Path: "ubuntu/releases/24.04/release/keep.iso"},
+		{Path: "ubuntu/releases/24.04/release/skip.iso"},
+		{Path: "ubuntu-core/24/stable/current/keep.img.xz"},
+	}
+	got := s.filter(files)
+	if len(got) != 1 || got[0].Path != "ubuntu/releases/24.04/release/keep.iso" {
+		t.Errorf("filter = %+v", got)
+	}
+}
+
+func sumsFor(files map[string]string) string {
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	var b strings.Builder
+	for _, name := range names {
+		sum := sha256.Sum256([]byte(files[name]))
+		fmt.Fprintf(&b, "%s  %s\n", hex.EncodeToString(sum[:]), name)
+	}
+	return b.String()
+}
