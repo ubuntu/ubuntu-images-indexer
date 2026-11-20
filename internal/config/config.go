@@ -16,14 +16,38 @@ import (
 
 // Config is the top-level ubimi configuration.
 type Config struct {
-	Listen  string        `toml:"listen"`
-	Storage StorageConfig `toml:"storage"`
-	Index   IndexConfig   `toml:"index"`
-	Rsync   RsyncConfig   `toml:"rsync"`
+	Listen      string            `toml:"listen"`
+	Storage     StorageConfig     `toml:"storage"`
+	Index       IndexConfig       `toml:"index"`
+	Rsync       RsyncConfig       `toml:"rsync"`
+	CDImageSync CDImageSyncConfig `toml:"cdimage_sync"`
 	// Layouts maps a request hostname to the tree layout the HTTP listener
 	// exposes for it (cdimage, releases or images). Hosts not listed fall back
 	// to the images layout, whose first path segment selects the container.
 	Layouts map[string]string `toml:"layouts"`
+}
+
+// CDImageSyncConfig controls the one-shot cmd/cdimage-sync importer. It reuses
+// the [storage] credentials and the source rsync/HTTP URLs.
+type CDImageSyncConfig struct {
+	RsyncURL    string   `toml:"rsync_url"`
+	HTTPURL     string   `toml:"http_url"`
+	WorkDir     string   `toml:"work_dir"`
+	Concurrency int      `toml:"concurrency"`
+	DryRun      bool     `toml:"dry_run"`
+	Verify      *bool    `toml:"verify"`
+	Bsdtar      string   `toml:"bsdtar"`
+	Swift       string   `toml:"swift"`
+	Rsync       string   `toml:"rsync"`
+	Include     []string `toml:"include"`
+	Exclude     []string `toml:"exclude"`
+	SwiftArgs   []string `toml:"swift_args"`
+}
+
+// VerifyEnabled reports whether post-upload verification is on. Verification
+// defaults to true and can be disabled explicitly with verify = false.
+func (c CDImageSyncConfig) VerifyEnabled() bool {
+	return c.Verify == nil || *c.Verify
 }
 
 // RsyncConfig enables an additional rsync daemon listener. Modules named after
@@ -146,6 +170,28 @@ func (c *Config) applyDefaults() {
 		c.Index.RefreshInterval = Duration(5 * time.Minute)
 	}
 	c.Storage.PublicURL = strings.TrimRight(c.Storage.PublicURL, "/")
+
+	if c.CDImageSync.RsyncURL == "" {
+		c.CDImageSync.RsyncURL = "rsync://cdimage.ubuntu.com/cdimage"
+	}
+	if c.CDImageSync.HTTPURL == "" {
+		c.CDImageSync.HTTPURL = "https://cdimage.ubuntu.com"
+	}
+	if c.CDImageSync.WorkDir == "" {
+		c.CDImageSync.WorkDir = "/var/tmp/cdimage-sync"
+	}
+	if c.CDImageSync.Concurrency == 0 {
+		c.CDImageSync.Concurrency = 4
+	}
+	if c.CDImageSync.Bsdtar == "" {
+		c.CDImageSync.Bsdtar = "bsdtar"
+	}
+	if c.CDImageSync.Swift == "" {
+		c.CDImageSync.Swift = "swift"
+	}
+	if c.CDImageSync.Rsync == "" {
+		c.CDImageSync.Rsync = "rsync"
+	}
 }
 
 func (c *Config) validate() error {
@@ -174,6 +220,19 @@ func (c *Config) validate() error {
 		if _, ok := vfs.ParseLayout(layout); !ok {
 			return fmt.Errorf("layouts: host %q maps to unknown layout %q", host, layout)
 		}
+	}
+	sync := c.CDImageSync
+	if sync.Concurrency < 1 {
+		return fmt.Errorf("cdimage_sync.concurrency %d is invalid, want at least 1", sync.Concurrency)
+	}
+	if sync.WorkDir == "" {
+		return fmt.Errorf("cdimage_sync.work_dir is required")
+	}
+	if sync.RsyncURL == "" {
+		return fmt.Errorf("cdimage_sync.rsync_url is required")
+	}
+	if u, err := url.Parse(sync.HTTPURL); err != nil || !u.IsAbs() {
+		return fmt.Errorf("cdimage_sync.http_url %q must be an absolute URL", sync.HTTPURL)
 	}
 	return nil
 }

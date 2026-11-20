@@ -48,3 +48,27 @@ modules = ["cdimage", "releases", "images"]
 [layouts]
 "cdimage.ubuntu.com"  = "cdimage"
 "releases.ubuntu.com" = "releases"
+
+# One-shot cdimage.ubuntu.com importer (cmd/cdimage-sync). It reuses the
+# [storage] credentials above, mirrors only released artifacts, never deletes
+# or updates an existing canonical object, and duplicates each release
+# directory's SHA256SUMS per artifact. The section is ignored by ubimi itself.
+[cdimage_sync]
+rsync_url   = "rsync://cdimage.ubuntu.com/cdimage"
+http_url    = "https://cdimage.ubuntu.com"
+work_dir    = "/var/tmp/cdimage-sync"
+concurrency = 4
+dry_run     = false
+verify      = true
+bsdtar      = "bsdtar"
+swift       = "swift"
+rsync       = "rsync"
+
+# Optional extra include/exclude globs applied on top of the built-in
+# released-only filter. Paths are relative to the cdimage module root.
+# include = ["*/releases/*/release/*", "ubuntu-core/*/stable/*/*"]
+# exclude = ["*/netboot/*", "netboot/*"]
+
+# Extra arguments appended to every `swift upload` command, for example SLO
+# options for large ISOs.
+# swift_args = []

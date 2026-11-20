@@ -40,6 +40,41 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Storage.PublicURL != "https://images.example.com" {
 		t.Errorf("PublicURL = %q, want trailing slash trimmed", cfg.Storage.PublicURL)
 	}
+	sync := cfg.CDImageSync
+	if sync.RsyncURL != "rsync://cdimage.ubuntu.com/cdimage" || sync.HTTPURL != "https://cdimage.ubuntu.com" {
+		t.Errorf("CDImageSync URLs = %q, %q", sync.RsyncURL, sync.HTTPURL)
+	}
+	if sync.Concurrency != 4 || sync.WorkDir != "/var/tmp/cdimage-sync" {
+		t.Errorf("CDImageSync defaults = %+v", sync)
+	}
+	if !sync.VerifyEnabled() {
+		t.Error("VerifyEnabled() = false by default")
+	}
+}
+
+func TestLoadCDImageSync(t *testing.T) {
+	cfg, err := Load(write(t, minimal+`
+[cdimage_sync]
+rsync_url = "rsync://example.com/cdimage"
+http_url = "https://example.com"
+work_dir = "/tmp/x"
+concurrency = 2
+verify = false
+swift_args = ["--segment-size", "1073741824"]
+`))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	got := cfg.CDImageSync
+	if got.Concurrency != 2 || got.VerifyEnabled() {
+		t.Errorf("CDImageSync = %+v; want concurrency 2 and verification disabled", got)
+	}
+	if len(got.SwiftArgs) != 2 {
+		t.Errorf("SwiftArgs = %v", got.SwiftArgs)
+	}
+	if got.Bsdtar != "bsdtar" || got.Swift != "swift" || got.Rsync != "rsync" {
+		t.Errorf("command defaults = %+v", got)
+	}
 }
 
 func TestLoadLayouts(t *testing.T) {
