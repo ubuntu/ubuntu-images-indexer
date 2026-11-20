@@ -192,6 +192,23 @@ func TestAuthDiscoveryAndListing(t *testing.T) {
 	}
 }
 
+func TestStat(t *testing.T) {
+	s := newTestSwift(t)
+	ctx := context.Background()
+
+	obj, ok, err := s.Stat(ctx, "images", "a.txt")
+	if err != nil {
+		t.Fatalf("Stat existing: %v", err)
+	}
+	if !ok || obj.Name != "a.txt" || obj.Size != int64(len(testContent)) {
+		t.Errorf("Stat existing = %+v, %v; want a.txt of size %d", obj, ok, len(testContent))
+	}
+
+	if obj, ok, err := s.Stat(ctx, "images", "nope"); err != nil || ok {
+		t.Errorf("Stat missing = %+v, %v, %v; want zero, false, nil", obj, ok, err)
+	}
+}
+
 func TestOpen(t *testing.T) {
 	s := newTestSwift(t)
 	ctx := context.Background()

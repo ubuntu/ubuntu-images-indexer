@@ -127,12 +127,23 @@ func (f fsView) ReadLink(name string) (string, error) {
 }
 
 // canonicalObject pairs a canonical object with the storage container it
-// lives in, so its bytes can be streamed on demand. Layout views also keep
-// the parsed release to retain the newest one on a path clash.
+// lives in, so its bytes can be streamed on demand. Layout views also keep the
+// parsed release and serial to retain the newest one on a path clash.
 type canonicalObject struct {
 	container string
 	object    storage.Object
 	release   images.Release
+	serial    images.Serial
+}
+
+// newerThan reports whether o is a newer projection than prev: first by point
+// release, then by build serial. Objects without an artifact serial (shared
+// metadata, directories) tie and keep whichever was inserted first.
+func (o canonicalObject) newerThan(prev canonicalObject) bool {
+	if c := o.release.Version.Compare(prev.release.Version); c != 0 {
+		return c > 0
+	}
+	return o.serial.Compare(prev.serial) > 0
 }
 
 // FS is a read-only fs.FS view of the indexed object store in its canonical

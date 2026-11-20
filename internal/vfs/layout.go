@@ -93,15 +93,22 @@ func (l Layout) virtual(container, name string) []string {
 				return []string{fmt.Sprintf("ubuntu-core/%d/stable/current/%s", series.Major, coreName(obj))}
 			}
 		case "ubuntu-server", "ubuntu-wsl":
-			d := releaseDir(series, versioned, container)
-			if d == "" {
-				break
+			var paths []string
+			// Keep the old daily projection for data that predates the
+			// released-artifact sync.
+			if d := releaseDir(series, versioned, container); d != "" {
+				channel := "daily-live"
+				if obj.Product == "ubuntu-server" && strings.Contains(obj.Path, "preinstalled") {
+					channel = "daily-preinstalled"
+				}
+				paths = append(paths, obj.Product+"/"+d+"/"+channel+"/current/"+dailyName(obj, d))
 			}
-			channel := "daily-live"
-			if obj.Product == "ubuntu-server" && strings.Contains(obj.Path, "preinstalled") {
-				channel = "daily-preinstalled"
-			}
-			return []string{obj.Product + "/" + d + "/" + channel + "/current/" + dailyName(obj, d)}
+			// Released artifacts are published under the ubuntu product, by
+			// both version and codename.
+			paths = append(paths, expand(releaseDirs(series, versioned, container), func(d string) string {
+				return "ubuntu/releases/" + d + "/release/" + releasedName(obj)
+			})...)
+			return paths
 		case "netboot":
 			// cdimage.ubuntu.com keys netboot by codename.
 			if container != "" {
@@ -117,6 +124,14 @@ func (l Layout) virtual(container, name string) []string {
 		}
 	}
 	return nil
+}
+
+// Virtual returns the paths layout l exposes for the canonical object name in
+// container. It is the exported form of the forward projection, used by the
+// cdimage sync to check that every uploaded object round-trips to the source
+// path it was translated from.
+func (l Layout) Virtual(container, name string) []string {
+	return l.virtual(container, name)
 }
 
 // legacyName joins the non-empty parts into the historical hyphen-separated
@@ -168,6 +183,18 @@ func dailyName(obj images.Object, codename string) string {
 		role = suffix
 	}
 	return legacyName(obj, codename, obj.Subproject, role, obj.Architecture)
+}
+
+// releasedName reconstructs the filename cdimage.ubuntu.com uses for a
+// released ubuntu-server or ubuntu-wsl artifact:
+//
+//	ubuntu-<version>-<subproject>-server-<arch><ext>
+//	ubuntu-<version>-wsl-<arch><ext>
+func releasedName(obj images.Object) string {
+	if obj.Product == "ubuntu-wsl" {
+		return legacyName(obj, "ubuntu", obj.Version, "wsl", obj.Architecture)
+	}
+	return legacyName(obj, "ubuntu", obj.Version, obj.Subproject, "server", obj.Architecture)
 }
 
 // coreName reconstructs <project>[-<subproject>]-<version>-<arch><ext>, such
@@ -512,14 +539,15 @@ func (v *View) ensureLocked() {
 			cobj := canonicalObject{container: container, object: obj}
 			if o, ok := images.Parse(container, obj.Name); ok {
 				cobj.release = o.Release
+				cobj.serial, _ = o.Serial()
 			}
 			for _, name := range v.layout.virtual(container, obj.Name) {
 				if name == "" || !fs.ValidPath(name) {
 					continue
 				}
-				// A legacy path can be shared by several releases of a
-				// series (e.g. per-point SHA256SUMS); keep the newest.
-				if prev, ok := objects[name]; ok && prev.release.Version.Compare(cobj.release.Version) >= 0 {
+				// A legacy path can be shared by several releases or builds
+				// of a series (e.g. per-point SHA256SUMS); keep the newest.
+				if prev, ok := objects[name]; ok && !cobj.newerThan(prev) {
 					continue
 				}
 				objects[name] = cobj
@@ -602,6 +630,15 @@ func (v *View) latestOverlayLocked(objects map[string]canonicalObject) (latestRo
 	}
 	slices.Sort(names)
 
+	// The latest folder exposes one object per artifact identity: when the
+	// same point release was rebuilt, only its newest serial is listed.
+	type latestCandidate struct {
+		container string
+		obj       canonicalObject
+		parsed    images.Object
+		rest      string
+	}
+	chosen := make(map[string]latestCandidate)
 	for _, name := range names {
 		container, objectPath, _ := strings.Cut(name, "/")
 		if container == "" || objectPath == "" || legacyContainers[container] {
@@ -627,16 +664,34 @@ func (v *View) latestOverlayLocked(objects map[string]canonicalObject) (latestRo
 		if !ok {
 			continue
 		}
-		latestPath := container + "/" + latestSegment + "/" + obj.Product + "/" + rest
-		latestObjects[latestPath] = objects[name]
+		key := latestIdentity(obj)
+		candidate := latestCandidate{container: container, obj: objects[name], parsed: obj, rest: rest}
+		if prev, ok := chosen[key]; !ok || candidate.obj.newerThan(prev.obj) {
+			chosen[key] = candidate
+		}
+	}
 
-		if obj.Project == "" {
+	keys := make([]string, 0, len(chosen))
+	for key := range chosen {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+
+	for _, key := range keys {
+		c := chosen[key]
+		latestPath := c.container + "/" + latestSegment + "/" + c.parsed.Product + "/" + c.rest
+		latestObjects[latestPath] = c.obj
+	}
+	for _, key := range keys {
+		c := chosen[key]
+		if c.parsed.Project == "" {
 			continue
 		}
-		alias := stableArtifactName(obj, container)
-		if alias == "" || alias == base(rest) {
+		alias := stableArtifactName(c.parsed, c.container)
+		if alias == "" || alias == base(c.rest) {
 			continue
 		}
+		latestPath := c.container + "/" + latestSegment + "/" + c.parsed.Product + "/" + c.rest
 		dir := latestPath[:strings.LastIndexByte(latestPath, '/')+1]
 		path := dir + alias
 		if !fs.ValidPath(path) {
@@ -648,9 +703,28 @@ func (v *View) latestOverlayLocked(objects map[string]canonicalObject) (latestRo
 		if _, ok := latestLinks[path]; ok {
 			continue
 		}
-		latestLinks[path] = base(rest)
+		latestLinks[path] = base(c.rest)
 	}
 	return latestRoots, latestObjects, latestLinks
+}
+
+// latestIdentity names an artifact independently of its build serial, so that
+// rebuilding the same artifact within a point release selects one entry in the
+// latest overlay. Objects that are not artifacts have no serial to remove and
+// are identified by their path.
+func latestIdentity(obj images.Object) string {
+	if obj.Project == "" {
+		return obj.Product + "\x00" + obj.Path
+	}
+	return strings.Join([]string{
+		obj.Product,
+		obj.Project,
+		obj.Subproject,
+		obj.Release.String(),
+		obj.Version,
+		obj.Architecture,
+		obj.Extension,
+	}, "\x00")
 }
 
 // stableArtifactName rebuilds an artifact name with the series codename in
@@ -674,8 +748,9 @@ func stableArtifactName(obj images.Object, codename string) string {
 // addChecksumAliases materialises the folder-level checksum files the old
 // cdimage tree kept next to every set of images: SHA256SUMS and SHA256SUMS.gpg.
 // The canonical tree keeps a checksum per artifact instead, so each alias takes
-// the first artifact checksum, in name order, whose image is served in the same
-// directory. A real SHA256SUMS object in the canonical tree is left untouched.
+// the checksum of the newest release and build whose image is served in the
+// same directory. A real SHA256SUMS object in the canonical tree is left
+// untouched.
 func addChecksumAliases(objects map[string]canonicalObject) {
 	names := make([]string, 0, len(objects))
 	for name := range objects {
@@ -700,11 +775,11 @@ func addChecksumAliases(objects map[string]canonicalObject) {
 		}
 		switch {
 		case strings.HasSuffix(file, ".sha256.gpg"):
-			if _, ok := signatures[dir]; !ok {
+			if prev, ok := signatures[dir]; !ok || objects[name].newerThan(prev) {
 				signatures[dir] = objects[name]
 			}
 		case strings.HasSuffix(file, ".sha256"):
-			if _, ok := sums[dir]; !ok {
+			if prev, ok := sums[dir]; !ok || objects[name].newerThan(prev) {
 				sums[dir] = objects[name]
 			}
 		}

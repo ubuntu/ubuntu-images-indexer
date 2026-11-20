@@ -70,6 +70,19 @@ func (s *Swift) List(ctx context.Context, container string, fn func(Object) erro
 	return nil
 }
 
+// Stat implements Storage. It issues a live HEAD request for the object and
+// reports false when Swift says the object does not exist.
+func (s *Swift) Stat(ctx context.Context, container, object string) (Object, bool, error) {
+	o, _, err := s.conn.Object(ctx, container, object)
+	if err != nil {
+		if err == swift.ObjectNotFound {
+			return Object{}, false, nil
+		}
+		return Object{}, false, fmt.Errorf("stat %s/%s: %w", container, object, err)
+	}
+	return toObject(o), true, nil
+}
+
 // URL implements Storage. It builds a public URL, escaping each path segment.
 func (s *Swift) URL(container, object string) string {
 	return s.publicURL + "/" + escapePath(strings.Trim(container, "/")+"/"+strings.TrimLeft(object, "/"))

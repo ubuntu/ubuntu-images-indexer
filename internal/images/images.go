@@ -144,12 +144,13 @@ func (r Release) Series() (Series, bool) {
 // Artifact is the parsed name of an artifact file. Canonical artifact names
 // are underscore-separated fields:
 //
-//	{project}[_{subproject}]_{version}_{arch}_{YYYYMMDD}{ext}
+//	{project}[_{subproject}]_{version}_{arch}_{serial}{ext}
 //
 // Project names may contain hyphens. The optional subproject is empty when the
 // name has no second project field. Version keeps the spelling from the file
-// (24.04.3, 24 or 24.04-beta), and Extension keeps every suffix after the
-// build date together with its leading dots (.iso, .tar.gz, .iso.sha256.gpg).
+// (24.04.3, 24 or 24.04-beta), Date is the serial in canonical spelling
+// (YYYYMMDD or YYYYMMDD-X), and Extension keeps every suffix after the build
+// date together with its leading dots (.iso, .tar.gz, .iso.sha256.gpg).
 type Artifact struct {
 	Project      string
 	Subproject   string // optional
@@ -157,6 +158,11 @@ type Artifact struct {
 	Architecture string
 	Date         string
 	Extension    string
+}
+
+// Serial parses the artifact's build date and optional build counter.
+func (a Artifact) Serial() (Serial, bool) {
+	return ParseSerial(a.Date)
 }
 
 // Object is a canonical object name parsed into its semantic parts. The name
@@ -204,9 +210,11 @@ func ParseArtifact(path string) (Artifact, bool) {
 
 	dateExt := fields[len(fields)-1]
 	date, ext, _ := strings.Cut(dateExt, ".")
-	if len(date) != 8 || !allDigits(date) {
+	serial, ok := ParseSerial(date)
+	if !ok {
 		return Artifact{}, false
 	}
+	date = serial.String()
 	if ext != "" {
 		ext = "." + ext
 	}
@@ -285,10 +293,31 @@ func validArtifactVersion(s string) bool {
 }
 
 // validArchitecture reports whether s is one of the architecture identifiers
-// Ubuntu builds and publishes images for. i386 is included because older
-// releases still carry 32-bit images, even though it is now only a partial
-// port.
+// Ubuntu builds and publishes images for, optionally followed by a +variant
+// suffix as used by some cdimage builds (arm64+largemem, riscv64+unmatched).
+// i386 is included because older releases still carry 32-bit images, even
+// though it is now only a partial port.
 func validArchitecture(s string) bool {
+	base, variant, hasVariant := strings.Cut(s, "+")
+	if !validBaseArchitecture(base) {
+		return false
+	}
+	if !hasVariant {
+		return true
+	}
+	if variant == "" {
+		return false
+	}
+	for i := 0; i < len(variant); i++ {
+		c := variant[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func validBaseArchitecture(s string) bool {
 	switch s {
 	case "amd64", "arm64", "armhf", "i386", "ppc64el", "riscv64", "s390x":
 		return true

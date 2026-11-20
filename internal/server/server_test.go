@@ -37,6 +37,15 @@ func (f fakeStorage) List(_ context.Context, container string, fn func(storage.O
 	return nil
 }
 
+func (f fakeStorage) Stat(_ context.Context, container, object string) (storage.Object, bool, error) {
+	for _, o := range f.objects[container] {
+		if o.Name == object {
+			return o, true, nil
+		}
+	}
+	return storage.Object{}, false, nil
+}
+
 func (f fakeStorage) URL(container, object string) string {
 	return "https://store/" + container + "/" + object
 }

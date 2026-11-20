@@ -1,6 +1,9 @@
 package images
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestParseVersion(t *testing.T) {
 	good := []string{
@@ -147,6 +150,21 @@ func TestParseArtifact(t *testing.T) {
 			Artifact{"ubuntu", "desktop", "24.04.3", "amd64", "20240418", ".iso"},
 			true,
 		},
+		{
+			"ubuntu_desktop_24.04.3_amd64_20240418-1.iso",
+			Artifact{"ubuntu", "desktop", "24.04.3", "amd64", "20240418-1", ".iso"},
+			true,
+		},
+		{
+			"ubuntu_netboot_24.04.5_arm64+largemem_20240418-2.tar.gz",
+			Artifact{"ubuntu", "netboot", "24.04.5", "arm64+largemem", "20240418-2", ".tar.gz"},
+			true,
+		},
+		{
+			"ubuntu_desktop_24.04.3_amd64_20240418-0.iso",
+			Artifact{"ubuntu", "desktop", "24.04.3", "amd64", "20240418", ".iso"},
+			true,
+		},
 		{"", Artifact{}, false},
 		{"SHA256SUMS", Artifact{}, false},
 		{"HEADER.html", Artifact{}, false},
@@ -156,7 +174,9 @@ func TestParseArtifact(t *testing.T) {
 		{"ubuntu_desktop_24.04.3_amd64.iso", Artifact{}, false},         // no build date
 		{"ubuntu_desktop_amd64_20240418.iso", Artifact{}, false},        // no version
 		{"ubuntu_desktop_24.04.3_20240418.iso", Artifact{}, false},      // no architecture
-		{"ubuntu_desktop_24.04.3_amd64_2024041.iso", Artifact{}, false}, // truncated date
+		{"ubuntu_desktop_24.04.3_amd64_2024041.iso", Artifact{}, false},  // truncated date
+		{"ubuntu_desktop_24.04.3_amd64_20240418-x.iso", Artifact{}, false}, // bad build counter
+		{"ubuntu_desktop_24.04.3_arm64+_20240418.iso", Artifact{}, false},  // empty arch variant
 		{"ubuntu_desktop_24.04.3_AMD64_20240418.iso", Artifact{}, false},
 		{"ubuntu_desktop_24.04.3_64_20240418.iso", Artifact{}, false},
 		{"ubuntu_desktop_24.04.3_mips64el_20240418.iso", Artifact{}, false},
@@ -167,6 +187,71 @@ func TestParseArtifact(t *testing.T) {
 		got, ok := ParseArtifact(tc.path)
 		if ok != tc.ok || got != tc.want {
 			t.Errorf("ParseArtifact(%q) = %+v, %v; want %+v, %v", tc.path, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestParseSerial(t *testing.T) {
+	cases := []struct {
+		in    string
+		date  string
+		build int
+		ok    bool
+	}{
+		{"20240418", "20240418", 0, true},
+		{"20240418-1", "20240418-1", 1, true},
+		{"20240418.1", "20240418-1", 1, true},
+		{"20240418-0", "20240418", 0, true},
+		{"20240230", "", 0, false}, // not a calendar date
+		{"2024041", "", 0, false},
+		{"20240418-", "", 0, false},
+		{"20240418-x", "", 0, false},
+		{"20240418-1-2", "", 0, false},
+		{"", "", 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := ParseSerial(tc.in)
+		if ok != tc.ok {
+			t.Errorf("ParseSerial(%q) ok = %v; want %v", tc.in, ok, tc.ok)
+			continue
+		}
+		if !ok {
+			continue
+		}
+		if got.String() != tc.date || got.Build != tc.build {
+			t.Errorf("ParseSerial(%q) = %v (%q); want date %q build %d", tc.in, got, got.String(), tc.date, tc.build)
+		}
+	}
+}
+
+func TestDateSerial(t *testing.T) {
+	got := DateSerial(time.Date(2026, 4, 23, 18, 45, 1, 0, time.FixedZone("x", 3600)))
+	if want := "20260423"; got.String() != want {
+		t.Errorf("DateSerial(...).String() = %q; want %q", got.String(), want)
+	}
+}
+
+func TestSerialCompare(t *testing.T) {
+	mustSerial := func(s string) Serial {
+		t.Helper()
+		serial, ok := ParseSerial(s)
+		if !ok {
+			t.Fatalf("ParseSerial(%q) failed", s)
+		}
+		return serial
+	}
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"20240418", "20240418", 0},
+		{"20240418", "20240419", -1},
+		{"20240418-1", "20240418", 1},
+		{"20240418-1", "20240418-2", -1},
+	}
+	for _, tc := range cases {
+		if got := mustSerial(tc.a).Compare(mustSerial(tc.b)); got != tc.want {
+			t.Errorf("%s.Compare(%s) = %d; want %d", tc.a, tc.b, got, tc.want)
 		}
 	}
 }
@@ -188,6 +273,8 @@ func TestParseArchitecture(t *testing.T) {
 		{"ubuntu-server_preinstalled_24.04_arm64_20240418.img.xz", "arm64"},
 		{"kubuntu_desktop_24.04.5_amd64_20240418.iso.zsync", "amd64"},
 		{"24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso", "amd64"},
+		{"ubuntu_netboot_24.04.5_arm64+largemem_20240418-1.tar.gz", "arm64+largemem"},
+		{"ubuntu_desktop_26.04_riscv64+unmatched_20260418.iso", "riscv64+unmatched"},
 	}
 	for _, tc := range good {
 		got, ok := ParseArchitecture(tc.path)

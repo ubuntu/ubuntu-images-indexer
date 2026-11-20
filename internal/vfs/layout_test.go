@@ -28,11 +28,27 @@ func TestLayoutVirtual(t *testing.T) {
 		{LayoutCDImage, "24.04.3/ubuntu-base/ubuntu-base_24.04.3_amd64_20240418.tar.gz", []string{"ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-amd64.tar.gz", "ubuntu-base/releases/noble/release/ubuntu-base-24.04.3-base-amd64.tar.gz"}},
 		{LayoutCDImage, "24.04.5/ubuntu-mini-iso/ubuntu-mini-iso_24.04.5_amd64_20240418.iso", []string{"ubuntu-mini-iso/releases/24.04/release/ubuntu-mini-iso-24.04.5-mini-iso-amd64.iso", "ubuntu-mini-iso/releases/noble/release/ubuntu-mini-iso-24.04.5-mini-iso-amd64.iso"}},
 		{LayoutCDImage, "24.04.3/xubuntu/xubuntu_minimal_24.04.3_amd64_20240418.iso", []string{"xubuntu/releases/24.04/release/xubuntu-24.04.3-minimal-amd64.iso", "xubuntu/releases/noble/release/xubuntu-24.04.3-minimal-amd64.iso"}},
-		{LayoutCDImage, "24.04.3/ubuntu-server/ubuntu-server_live_24.04.3_amd64_20240418.iso", []string{"ubuntu-server/noble/daily-live/current/noble-live-server-amd64.iso"}},
-		{LayoutCDImage, "24.04/ubuntu-server/ubuntu-server_preinstalled_24.04_arm64_20240418.img.xz", []string{"ubuntu-server/noble/daily-preinstalled/current/noble-preinstalled-server-arm64.img.xz"}},
-		{LayoutCDImage, "24.04/ubuntu-wsl/ubuntu-wsl_24.04_amd64_20240418.wsl", []string{"ubuntu-wsl/noble/daily-live/current/noble-wsl-amd64.wsl"}},
+		{LayoutCDImage, "24.04.3/ubuntu-server/ubuntu-server_live_24.04.3_amd64_20240418.iso", []string{
+			"ubuntu-server/noble/daily-live/current/noble-live-server-amd64.iso",
+			"ubuntu/releases/24.04/release/ubuntu-24.04.3-live-server-amd64.iso",
+			"ubuntu/releases/noble/release/ubuntu-24.04.3-live-server-amd64.iso",
+		}},
+		{LayoutCDImage, "24.04/ubuntu-server/ubuntu-server_preinstalled_24.04_arm64_20240418.img.xz", []string{
+			"ubuntu-server/noble/daily-preinstalled/current/noble-preinstalled-server-arm64.img.xz",
+			"ubuntu/releases/24.04/release/ubuntu-24.04-preinstalled-server-arm64.img.xz",
+			"ubuntu/releases/noble/release/ubuntu-24.04-preinstalled-server-arm64.img.xz",
+		}},
+		{LayoutCDImage, "24.04/ubuntu-wsl/ubuntu-wsl_24.04_amd64_20240418.wsl", []string{
+			"ubuntu-wsl/noble/daily-live/current/noble-wsl-amd64.wsl",
+			"ubuntu/releases/24.04/release/ubuntu-24.04-wsl-amd64.wsl",
+			"ubuntu/releases/noble/release/ubuntu-24.04-wsl-amd64.wsl",
+		}},
 		{LayoutCDImage, "24.04/ubuntu-core/ubuntu_core_24_amd64_20240419.img.xz", []string{"ubuntu-core/24/stable/current/ubuntu-core-24-amd64.img.xz"}},
 		{LayoutCDImage, "24.04/netboot/amd64/linux", []string{"netboot/noble/amd64/linux"}},
+		{LayoutCDImage, "24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem_20260423-1.tar.gz", []string{
+			"ubuntu/releases/24.04/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz",
+			"ubuntu/releases/noble/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz",
+		}},
 	}
 	for _, tc := range cases {
 		got := tc.layout.virtual("noble", tc.canonical)
@@ -112,8 +128,8 @@ func TestViewResolve(t *testing.T) {
 		{LayoutImages, "noble/24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso", "noble", "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso"},
 		{LayoutReleases, "24.04/ubuntu-24.04.3-desktop-amd64.iso", "noble", "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso"},
 		{LayoutCDImage, "ubuntu/releases/24.04/release/ubuntu-24.04.3-desktop-amd64.iso", "noble", "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso"},
-		{LayoutCDImage, "ubuntu/releases/24.04/release/SHA256SUMS", "noble", "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso.sha256"},
-		{LayoutCDImage, "ubuntu/releases/24.04/release/SHA256SUMS.gpg", "noble", "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso.sha256.gpg"},
+		{LayoutCDImage, "ubuntu/releases/24.04/release/SHA256SUMS", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso.sha256"},
+		{LayoutCDImage, "ubuntu/releases/24.04/release/SHA256SUMS.gpg", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso.sha256.gpg"},
 	}
 	for _, tc := range cases {
 		v := newLayoutView(t, tc.layout)
@@ -149,12 +165,13 @@ func TestViewCDImageTree(t *testing.T) {
 	if got := readFile(t, v, "ubuntu/releases/24.04/release/ubuntu-24.04.3-desktop-amd64.iso"); got != "desktop" {
 		t.Errorf("content = %q", got)
 	}
-	// The folder-level checksums alias the first per-artifact one, in name
-	// order, as the old cdimage tree served them in every image folder.
-	if got := readFile(t, v, "ubuntu/releases/24.04/release/SHA256SUMS"); got != "sums" {
+	// The folder-level checksums alias the newest per-artifact one served in
+	// that directory, as the old cdimage tree served them in every image
+	// folder.
+	if got := readFile(t, v, "ubuntu/releases/24.04/release/SHA256SUMS"); got != "sums5" {
 		t.Errorf("SHA256SUMS content = %q", got)
 	}
-	if got := readFile(t, v, "ubuntu/releases/24.04/release/SHA256SUMS.gpg"); got != "signed sums" {
+	if got := readFile(t, v, "ubuntu/releases/24.04/release/SHA256SUMS.gpg"); got != "signed sums5" {
 		t.Errorf("SHA256SUMS.gpg content = %q", got)
 	}
 	if got := readFile(t, v, "ubuntu-server/noble/daily-live/current/noble-live-server-amd64.iso"); got != "server" {
@@ -451,6 +468,82 @@ func TestViewAggregatesContainers(t *testing.T) {
 	}
 	if c := readFile(t, vi, "focal/20.04.6/ubuntu/ubuntu_desktop_20.04.6_amd64_20200418.iso"); c != "focal" {
 		t.Errorf("images focal content = %q", c)
+	}
+}
+
+// TestViewSerialSelection checks that several builds of the same point release
+// are add-only objects in the canonical tree, while each legacy path serves the
+// newest serial. The latest overlay lists only that newest build.
+func TestViewSerialSelection(t *testing.T) {
+	const (
+		old = "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso"
+		mid = "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240425-1.iso"
+		new = "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240425-2.iso"
+	)
+	st := fakeStorage{
+		objects: map[string][]storage.Object{
+			"noble": {
+				{Name: old}, {Name: old + ".sha256"}, {Name: old + ".sha256.gpg"},
+				{Name: mid}, {Name: mid + ".sha256"}, {Name: mid + ".sha256.gpg"},
+				{Name: new}, {Name: new + ".sha256"}, {Name: new + ".sha256.gpg"},
+			},
+		},
+		content: map[string]string{
+			"noble/" + old:                 "old",
+			"noble/" + old + ".sha256":     "old sums",
+			"noble/" + old + ".sha256.gpg": "old signed",
+			"noble/" + mid:                 "mid",
+			"noble/" + mid + ".sha256":     "mid sums",
+			"noble/" + mid + ".sha256.gpg": "mid signed",
+			"noble/" + new:                 "new",
+			"noble/" + new + ".sha256":     "new sums",
+			"noble/" + new + ".sha256.gpg": "new signed",
+		},
+	}
+	idx := index.New()
+	if err := idx.Refresh(context.Background(), st); err != nil {
+		t.Fatal(err)
+	}
+	cat := NewCatalog(idx)
+
+	cdimage := cat.View(context.Background(), st, LayoutCDImage)
+	cases := []struct {
+		path   string
+		object string
+		body   string
+	}{
+		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", new, "new"},
+		{"ubuntu/releases/24.04/release/SHA256SUMS", new + ".sha256", "new sums"},
+		{"ubuntu/releases/24.04/release/SHA256SUMS.gpg", new + ".sha256.gpg", "new signed"},
+	}
+	for _, tc := range cases {
+		container, object, ok := cdimage.Resolve(tc.path)
+		if !ok || container != "noble" || object != tc.object {
+			t.Errorf("Resolve(%q) = %q, %q, %v; want noble, %q, true", tc.path, container, object, ok, tc.object)
+			continue
+		}
+		if got := readFile(t, cdimage, tc.path); got != tc.body {
+			t.Errorf("content(%q) = %q; want %q", tc.path, got, tc.body)
+		}
+	}
+
+	// The canonical latest overlay exposes only the newest serial, and its
+	// stable codename alias points there.
+	images := cat.View(context.Background(), st, LayoutImages)
+	entries, err := fs.ReadDir(images, "noble/latest/ubuntu")
+	if err != nil {
+		t.Fatalf("ReadDir latest: %v", err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	want := []string{"ubuntu_desktop_24.04.5_amd64_20240425-2.iso", "ubuntu_desktop_24.04.5_amd64_20240425-2.iso.sha256", "ubuntu_desktop_24.04.5_amd64_20240425-2.iso.sha256.gpg", "ubuntu_desktop_noble_amd64.iso", "ubuntu_desktop_noble_amd64.iso.sha256", "ubuntu_desktop_noble_amd64.iso.sha256.gpg"}
+	if strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Errorf("latest entries = %v; want %v", names, want)
+	}
+	if got, err := fs.ReadLink(images, "noble/latest/ubuntu/ubuntu_desktop_noble_amd64.iso"); err != nil || got != "ubuntu_desktop_24.04.5_amd64_20240425-2.iso" {
+		t.Errorf("latest stable alias = %q, %v; want newest serial", got, err)
 	}
 }
 

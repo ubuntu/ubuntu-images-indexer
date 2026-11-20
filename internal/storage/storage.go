@@ -41,6 +41,10 @@ type Storage interface {
 	Containers(ctx context.Context) ([]string, error)
 	// List calls fn for every object in container, in lexicographic order.
 	List(ctx context.Context, container string, fn func(Object) error) error
+	// Stat reports whether container/object exists and, when it does, returns
+	// its metadata. It is a live HEAD request rather than an index lookup, so
+	// the add-only sync can trust it across stale snapshots.
+	Stat(ctx context.Context, container, object string) (Object, bool, error)
 	// Open streams an object's contents starting at offset.
 	Open(ctx context.Context, container, object string, offset int64) (io.ReadCloser, error)
 	// URL returns the public URL a client should be sent to for an object.
