@@ -294,7 +294,7 @@ func TestSyncEndToEnd(t *testing.T) {
 		})},
 		{"noble", "24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem_20260423.tar.gz", netboot},
 		{"resolute", "26.04/ubuntu-server/ubuntu-server_live_26.04_amd64_20260418.iso", server},
-		{"noble", "24.04/ubuntu-core/ubuntu_core_24_amd64_20261015.img.xz", core},
+		{"noble", "24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.img.xz", core},
 	}
 	for _, want := range wantObjects {
 		path := filepath.Join(env.store.root, want.container, filepath.FromSlash(want.object))
@@ -319,7 +319,7 @@ func TestSyncEndToEnd(t *testing.T) {
 		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso"},
 		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz", "noble", "24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem_20260423.tar.gz"},
 		{"ubuntu/releases/26.04/release/ubuntu-26.04-live-server-amd64.iso", "resolute", "26.04/ubuntu-server/ubuntu-server_live_26.04_amd64_20260418.iso"},
-		{"ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz", "noble", "24.04/ubuntu-core/ubuntu_core_24_amd64_20261015.img.xz"},
+		{"ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz", "noble", "24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.img.xz"},
 	}
 	for _, check := range checks {
 		container, object, ok := view.Resolve(check.source)
@@ -410,7 +410,7 @@ func TestSyncEmptyStore(t *testing.T) {
 	if b, err := os.ReadFile(desktopPath); err != nil || string(b) != desktop {
 		t.Errorf("desktop object = %q, %v", b, err)
 	}
-	corePath := filepath.Join(env.store.root, "noble", "24.04", "ubuntu-core", "ubuntu_core_24_amd64_20260423.img.xz")
+	corePath := filepath.Join(env.store.root, "noble", "24.04", "ubuntu-core", "ubuntu-core_24_amd64_20260423.img.xz")
 	if b, err := os.ReadFile(corePath); err != nil || string(b) != core {
 		t.Errorf("core object = %q, %v", b, err)
 	}

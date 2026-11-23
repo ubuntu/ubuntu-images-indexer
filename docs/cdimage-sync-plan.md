@@ -187,7 +187,7 @@ Example:
 
 ```text
 ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz
-→ noble/24.04/ubuntu-core/ubuntu_core_24_amd64_20261015-1.img.xz
+→ noble/24.04/ubuntu-core/ubuntu-core_24_amd64_20261015-1.img.xz
 ```
 
 The canonical release is the series (`24.04`), not the artifact version (`24`).

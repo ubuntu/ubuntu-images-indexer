@@ -136,8 +136,8 @@ func TestParseArtifact(t *testing.T) {
 			true,
 		},
 		{
-			"ubuntu_core_24_amd64_20240419.img.xz",
-			Artifact{"ubuntu", "core", "24", "amd64", "20240419", ".img.xz"},
+			"ubuntu-core_24_amd64_20240419.img.xz",
+			Artifact{"ubuntu-core", "", "24", "amd64", "20240419", ".img.xz"},
 			true,
 		},
 		{
@@ -269,7 +269,7 @@ func TestParseArchitecture(t *testing.T) {
 		{"ubuntu_desktop_24.04.3_riscv64_20240418.iso", "riscv64"},
 		{"ubuntu_desktop_24.04.3_s390x_20240418.iso", "s390x"},
 		{"ubuntu-base_24.04.3_arm64_20240418.tar.gz", "arm64"},
-		{"ubuntu_core_24_amd64_20240419.img.xz", "amd64"},
+		{"ubuntu-core_24_amd64_20240419.img.xz", "amd64"},
 		{"ubuntu-server_preinstalled_24.04_arm64_20240418.img.xz", "arm64"},
 		{"kubuntu_desktop_24.04.5_amd64_20240418.iso.zsync", "amd64"},
 		{"24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso", "amd64"},

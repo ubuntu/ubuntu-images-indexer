@@ -30,8 +30,8 @@ paths=(
   noble/24.04.3/xubuntu/xubuntu_minimal_24.04.3_amd64_20240418.iso
   noble/24.04.5/kubuntu/kubuntu_desktop_24.04.5_amd64_20240418.iso
   noble/24.04.5/ubuntu-mini-iso/ubuntu-mini-iso_24.04.5_amd64_20240418.iso
-  noble/24.04/ubuntu-core/ubuntu_core_24_amd64_20240419.img.xz
-  noble/24.04/ubuntu-core/ubuntu_core_24_arm64_20240419.img.xz
+  noble/24.04/ubuntu-core/ubuntu-core_24_amd64_20240419.img.xz
+  noble/24.04/ubuntu-core/ubuntu-core_24_arm64_20240419.img.xz
   noble/24.04/ubuntu-server/ubuntu-server_live_24.04_amd64_20240418.iso
   noble/24.04/ubuntu-server/ubuntu-server_preinstalled_24.04_arm64_20240418.img.xz
   noble/24.04/ubuntu-wsl/ubuntu-wsl_24.04_amd64_20240418.wsl

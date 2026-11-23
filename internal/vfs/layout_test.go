@@ -43,7 +43,7 @@ func TestLayoutVirtual(t *testing.T) {
 			"ubuntu/releases/24.04/release/ubuntu-24.04-wsl-amd64.wsl",
 			"ubuntu/releases/noble/release/ubuntu-24.04-wsl-amd64.wsl",
 		}},
-		{LayoutCDImage, "24.04/ubuntu-core/ubuntu_core_24_amd64_20240419.img.xz", []string{"ubuntu-core/24/stable/current/ubuntu-core-24-amd64.img.xz"}},
+		{LayoutCDImage, "24.04/ubuntu-core/ubuntu-core_24_amd64_20240419.img.xz", []string{"ubuntu-core/24/stable/current/ubuntu-core-24-amd64.img.xz"}},
 		{LayoutCDImage, "24.04/netboot/amd64/linux", []string{"netboot/noble/amd64/linux"}},
 		{LayoutCDImage, "24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem_20260423-1.tar.gz", []string{
 			"ubuntu/releases/24.04/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz",
@@ -95,7 +95,7 @@ func newLayoutView(t *testing.T, layout Layout) *View {
 			"24.04/ubuntu-server/ubuntu-server_live_24.04_amd64_20240418.iso":      "server",
 			"24.04/ubuntu-wsl/ubuntu-wsl_24.04_amd64_20240418.wsl":                 "wsl",
 			"24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem_20260423.tar.gz": "netboot tarball",
-			"24.04/ubuntu-core/ubuntu_core_24_amd64_20240419.img.xz":               "core",
+			"24.04/ubuntu-core/ubuntu-core_24_amd64_20240419.img.xz":               "core",
 			"24.04/netboot/amd64/linux":                                            "kernel",
 			"24.04.3/ubuntu-base/ubuntu-base_24.04.3_amd64_20240418.tar.gz":        "base",
 			"24.04.5/kubuntu/kubuntu_desktop_24.04.5_amd64_20240418.iso":           "kubuntu",
@@ -136,7 +136,7 @@ func TestViewResolve(t *testing.T) {
 		{LayoutCDImage, "ubuntu/releases/noble/release/ubuntu-24.04-live-server-amd64.iso", "noble", "24.04/ubuntu-server/ubuntu-server_live_24.04_amd64_20240418.iso"},
 		{LayoutCDImage, "ubuntu/releases/24.04/release/ubuntu-24.04-wsl-amd64.wsl", "noble", "24.04/ubuntu-wsl/ubuntu-wsl_24.04_amd64_20240418.wsl"},
 		{LayoutCDImage, "ubuntu/releases/24.04/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz", "noble", "24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem_20260423.tar.gz"},
-		{LayoutCDImage, "ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz", "noble", "24.04/ubuntu-core/ubuntu_core_24_amd64_20240419.img.xz"},
+		{LayoutCDImage, "ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz", "noble", "24.04/ubuntu-core/ubuntu-core_24_amd64_20240419.img.xz"},
 	}
 	for _, tc := range cases {
 		v := newLayoutView(t, tc.layout)
@@ -490,9 +490,15 @@ func TestViewSerialSelection(t *testing.T) {
 	st := fakeStorage{
 		objects: map[string][]storage.Object{
 			"noble": {
-				{Name: old}, {Name: old + ".sha256"}, {Name: old + ".sha256.gpg"},
-				{Name: mid}, {Name: mid + ".sha256"}, {Name: mid + ".sha256.gpg"},
-				{Name: new}, {Name: new + ".sha256"}, {Name: new + ".sha256.gpg"},
+				{Name: old},
+				{Name: old + ".sha256"},
+				{Name: old + ".sha256.gpg"},
+				{Name: mid},
+				{Name: mid + ".sha256"},
+				{Name: mid + ".sha256.gpg"},
+				{Name: new},
+				{Name: new + ".sha256"},
+				{Name: new + ".sha256.gpg"},
 			},
 		},
 		content: map[string]string{

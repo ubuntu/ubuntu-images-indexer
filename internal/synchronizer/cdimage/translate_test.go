@@ -17,7 +17,7 @@ func testCatalog(t *testing.T) *images.Catalog {
 		"noble 24.04.5/kubuntu/kubuntu_desktop_24.04.5_amd64_20240423-1.iso",
 		"noble 24.04.5/ubuntu-base/ubuntu-base_24.04.5_amd64_20240423-1.tar.gz",
 		"noble 24.04.5/ubuntu-mini-iso/ubuntu-mini-iso_24.04.5_amd64_20240423-1.iso",
-		"noble 24.04/ubuntu-core/ubuntu_core_24_amd64_20261015-1.img.xz",
+		"noble 24.04/ubuntu-core/ubuntu-core_24_amd64_20261015-1.img.xz",
 		"noble 24.04/ubuntu-server/ubuntu-server_live_24.04_amd64_20240423.iso",
 		"resolute 26.04/ubuntu-server/ubuntu-server_live_26.04_amd64_20260418.iso",
 		"resolute 26.04/ubuntu-wsl/ubuntu-wsl_26.04_amd64_20260418.wsl",
@@ -113,7 +113,7 @@ func TestTranslate(t *testing.T) {
 		{
 			"ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz",
 			SourceMeta{Serial: serial(t, "20261015.1")},
-			Target{Container: "noble", Object: "24.04/ubuntu-core/ubuntu_core_24_amd64_20261015-1.img.xz", Kind: KindArtifact, Serial: serial(t, "20261015.1"), Product: "ubuntu-core", Release: "24.04"},
+			Target{Container: "noble", Object: "24.04/ubuntu-core/ubuntu-core_24_amd64_20261015-1.img.xz", Kind: KindArtifact, Serial: serial(t, "20261015.1"), Product: "ubuntu-core", Release: "24.04"},
 		},
 		{
 			"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso.manifest",
@@ -167,7 +167,7 @@ func TestLearnFromSource(t *testing.T) {
 	if targets["ubuntu/releases/noble/release/ubuntu-24.04.5-desktop-amd64.iso"] != targets["ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso"] {
 		t.Errorf("codename and version directories translated differently: %v", targets)
 	}
-	if got, want := targets["ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz"], "24.04/ubuntu-core/ubuntu_core_24_amd64_20260423-1.img.xz"; got != want {
+	if got, want := targets["ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz"], "24.04/ubuntu-core/ubuntu-core_24_amd64_20260423-1.img.xz"; got != want {
 		t.Errorf("core target = %q; want %q", got, want)
 	}
 }
