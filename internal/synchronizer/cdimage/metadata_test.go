@@ -3,34 +3,42 @@ package cdimage
 import (
 	"strings"
 	"testing"
+
+	"github.com/ubuntu/ubimi/internal/images"
 )
 
 func TestParseDiskInfo(t *testing.T) {
 	cases := []struct {
 		name string
 		line string
-		want DiskInfo
+		want images.Serial
 		ok   bool
 	}{
 		{
 			"quoted codename",
 			`Ubuntu 26.04 "Resolute Raccoon" Release arm64 (20260423.1)`,
-			DiskInfo{Version: "26.04", Codename: "Resolute Raccoon", CodenameSlug: "resolute", Architecture: "arm64", Serial: serial(t, "20260423.1")},
+			serial(t, "20260423.1"),
 			true,
 		},
 		{
 			"LTS",
 			`Ubuntu-Server 24.04.3 LTS "Noble Numbat" Release amd64 (20250819)`,
-			DiskInfo{Version: "24.04.3", Codename: "Noble Numbat", CodenameSlug: "noble", Architecture: "amd64", Serial: serial(t, "20250819")},
+			serial(t, "20250819"),
 			true,
 		},
 		{
 			"no codename",
 			`Ubuntu 24.04 Release arm64 (20240418)`,
-			DiskInfo{Version: "24.04", Architecture: "arm64", Serial: serial(t, "20240418")},
+			serial(t, "20240418"),
 			true,
 		},
-		{"garbage", "hello world", DiskInfo{}, false},
+		{
+			"mini-iso",
+			`ubuntu-mini-iso 24.04 LTS "Noble Numbat" - amd64 (20260908)`,
+			serial(t, "20260908"),
+			true,
+		},
+		{"garbage", "hello world", images.Serial{}, false},
 	}
 	for _, tc := range cases {
 		got, err := ParseDiskInfo([]byte(tc.line + "\n"))
@@ -39,31 +47,8 @@ func TestParseDiskInfo(t *testing.T) {
 			continue
 		}
 		if tc.ok && got != tc.want {
-			t.Errorf("%s: ParseDiskInfo = %+v; want %+v", tc.name, got, tc.want)
+			t.Errorf("%s: ParseDiskInfo = %v; want %v", tc.name, got, tc.want)
 		}
-	}
-}
-
-func TestDiskInfoValidate(t *testing.T) {
-	cat := testCatalog(t)
-	good := DiskInfo{Version: "26.04", CodenameSlug: "resolute", Architecture: "amd64", Serial: serial(t, "20260418")}
-	if err := good.Validate("ubuntu/releases/26.04/release/ubuntu-26.04-live-server-amd64.iso", cat); err != nil {
-		t.Errorf("Validate good: %v", err)
-	}
-	cases := map[string]DiskInfo{
-		"wrong series":   {Version: "24.04", CodenameSlug: "resolute", Architecture: "amd64"},
-		"wrong arch":     {Version: "26.04", CodenameSlug: "resolute", Architecture: "arm64"},
-		"wrong codename": {Version: "26.04", CodenameSlug: "noble", Architecture: "amd64"},
-	}
-	for name, info := range cases {
-		if err := info.Validate("ubuntu/releases/26.04/release/ubuntu-26.04-live-server-amd64.iso", cat); err == nil {
-			t.Errorf("%s: Validate succeeded, want error", name)
-		}
-	}
-
-	variant := DiskInfo{Version: "26.04", CodenameSlug: "resolute", Architecture: "arm64"}
-	if err := variant.Validate("ubuntu/releases/26.04/release/ubuntu-26.04-netboot-arm64+largemem.tar.gz", cat); err != nil {
-		t.Errorf("Validate arch variant: %v", err)
 	}
 }
 

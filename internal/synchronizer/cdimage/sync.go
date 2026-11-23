@@ -363,7 +363,7 @@ func (s *Syncer) prepare(ctx context.Context, files []SourceFile, catalog *image
 			if !c.primary || c.Extension != ".iso" {
 				continue
 			}
-			serial, err := s.isoSerial(ctx, file, catalog)
+			serial, err := s.isoSerial(ctx, file)
 			if err != nil {
 				issues = append(issues, err)
 				skip[file.Path] = true
@@ -428,9 +428,8 @@ func issuesError(issues []error) error {
 	return fmt.Errorf("%d issue(s) encountered", len(issues))
 }
 
-// isoSerial downloads an ISO, reads .disk/info with bsdtar and validates it
-// against the source path.
-func (s *Syncer) isoSerial(ctx context.Context, file SourceFile, catalog *images.Catalog) (images.Serial, error) {
+// isoSerial downloads an ISO and reads its serial from .disk/info with bsdtar.
+func (s *Syncer) isoSerial(ctx context.Context, file SourceFile) (images.Serial, error) {
 	s.logger().Info("probing ISO serial", "path", file.Path, "size", file.Size)
 	local, err := s.download(ctx, file.Path)
 	if err != nil {
@@ -440,14 +439,11 @@ func (s *Syncer) isoSerial(ctx context.Context, file SourceFile, catalog *images
 	if err != nil {
 		return images.Serial{}, fmt.Errorf("%s: read .disk/info: %w", file.Path, err)
 	}
-	disk, err := ParseDiskInfo(info)
+	serial, err := ParseDiskInfo(info)
 	if err != nil {
 		return images.Serial{}, fmt.Errorf("%s: %w", file.Path, err)
 	}
-	if err := disk.Validate(file.Path, catalog); err != nil {
-		return images.Serial{}, err
-	}
-	return disk.Serial, nil
+	return serial, nil
 }
 
 // execute applies the add-only gate, downloads missing bytes and uploads them.

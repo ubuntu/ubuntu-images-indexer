@@ -291,24 +291,13 @@ For every `.iso` source file:
 bsdtar -x -f <iso_path> -O ./.disk/info
 ```
 
-Parse a line in the form:
+Parse the parenthesised build serial; the rest of the line varies between
+releases and is ignored. For example both of these yield `20260423.1`:
 
 ```text
 Ubuntu 26.04 "Resolute Raccoon" Release arm64 (20260423.1)
+ubuntu-mini-iso 24.04 LTS "Noble Numbat" - amd64 (20260908)
 ```
-
-Extract:
-
-- version/series: `26.04`
-- codename display: `Resolute Raccoon`
-- architecture: `arm64`
-- serial: `20260423.1`
-
-Validate against the source path/filename:
-
-- `.disk/info` series matches the source path series;
-- `.disk/info` architecture matches the source filename architecture;
-- `.disk/info` codename maps to the source path codename/container.
 
 The canonical serial is `20260423-1`.
 
@@ -698,8 +687,9 @@ existing objects.
 
 ## Open questions / risks
 
-1. **ISO `.disk/info` variants**: the exact line format may vary between releases.
-   The parser should be tolerant and validate the fields it can.
+1. **ISO `.disk/info` variants**: the exact line format varies between releases
+   (for example mini-iso omits the `Release` word). Only the parenthesised
+   serial is parsed; the remaining fields are ignored.
 2. **Checksum validation**: the source `SHA256SUMS` may include filenames that are
    not mirrored (e.g. torrents or expanded netboot files). The validator should
    only check files it plans to upload and should not fail on missing optional
