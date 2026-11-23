@@ -270,6 +270,13 @@ func matchAny(patterns []string, name string) bool {
 		if ok, _ := path.Match(pattern, name); ok {
 			return true
 		}
+		// Like rsync, patterns without a slash match the base name at any
+		// depth rather than the whole path.
+		if !strings.Contains(pattern, "/") {
+			if ok, _ := path.Match(pattern, baseName(name)); ok {
+				return true
+			}
+		}
 	}
 	return false
 }
