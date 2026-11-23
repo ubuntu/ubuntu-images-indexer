@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ubuntu/ubimi/internal/images"
 	"github.com/ubuntu/ubimi/internal/index"
@@ -170,6 +171,14 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 	summary := Summary{DryRun: s.Config.DryRun}
 	var issues []error
 
+	s.logger().Info("starting cdimage sync",
+		"rsync_url", s.Config.RsyncURL,
+		"http_url", s.Config.HTTPURL,
+		"work_dir", s.Config.WorkDir,
+		"concurrency", s.Config.Concurrency,
+		"dry_run", s.Config.DryRun,
+	)
+
 	files, inventoryIssues, err := s.inventory(ctx)
 	if err != nil {
 		return summary, err
@@ -185,6 +194,9 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 	if err != nil {
 		return summary, err
 	}
+	// This phase may download every ISO to read its .disk/info, so announce it
+	// rather than waiting for the target count to appear.
+	s.logger().Info("resolving serials and planning targets", "files", len(selected))
 	prep, prepareIssues := s.prepare(ctx, selected, catalog)
 	issues = append(issues, prepareIssues...)
 	summary.Issues = issueMessages(issues)
@@ -202,6 +214,7 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 	if err := os.MkdirAll(s.Config.WorkDir, 0o755); err != nil {
 		return summary, fmt.Errorf("create work dir: %w", err)
 	}
+	s.logger().Info("starting upload pass", "targets", len(prep.targets))
 	results := s.execute(ctx, prep)
 	summary.Results = results
 	for _, result := range results {
@@ -227,6 +240,7 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 	// The staging copies are only needed until the pass is verified. Keeping
 	// them after a failed pass is useful for debugging; on success they are
 	// removed so the work directory does not grow without bound.
+	s.logger().Info("removing staged downloads")
 	if err := os.RemoveAll(filepath.Join(s.Config.WorkDir, "downloads")); err != nil {
 		return summary, fmt.Errorf("clean work dir: %w", err)
 	}
@@ -240,6 +254,7 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 // are returned as issues so the caller can report them all while still using
 // the lines that parsed.
 func (s *Syncer) inventory(ctx context.Context) ([]SourceFile, []error, error) {
+	s.logger().Info("running rsync inventory", "url", s.Config.RsyncURL)
 	out, err := s.Runner.Output(ctx, s.Config.Rsync, "-r", "--list-only", "--no-motd", s.Config.RsyncURL)
 	if err != nil {
 		return nil, nil, fmt.Errorf("rsync inventory: %w", err)
@@ -293,10 +308,17 @@ func (s *Syncer) loadCatalog(ctx context.Context) (*images.Catalog, error) {
 	if s.Index == nil {
 		return s.catalogFromTargets(ctx)
 	}
+	s.logger().Info("refreshing object index")
+	start := time.Now()
 	if err := s.Index.Refresh(ctx, s.Storage); err != nil {
 		return nil, fmt.Errorf("refresh index: %w", err)
 	}
-	return vfs.NewCatalog(s.Index).Load(), nil
+	catalog := vfs.NewCatalog(s.Index).Load()
+	s.logger().Info("refreshed object index",
+		"containers", len(s.Index.Containers()),
+		"duration", time.Since(start),
+	)
+	return catalog, nil
 }
 
 // catalogFromTargets builds a best-effort catalog when no index is supplied
@@ -409,6 +431,7 @@ func issuesError(issues []error) error {
 // isoSerial downloads an ISO, reads .disk/info with bsdtar and validates it
 // against the source path.
 func (s *Syncer) isoSerial(ctx context.Context, file SourceFile, catalog *images.Catalog) (images.Serial, error) {
+	s.logger().Info("probing ISO serial", "path", file.Path, "size", file.Size)
 	local, err := s.download(ctx, file.Path)
 	if err != nil {
 		return images.Serial{}, fmt.Errorf("%s: %w", file.Path, err)
@@ -441,6 +464,14 @@ func (s *Syncer) execute(ctx context.Context, p prepared) []Result {
 			defer func() { <-sem }()
 			status, err := s.apply(ctx, p, target)
 			results[i] = resultFor(target, status, err)
+			if err != nil {
+				s.logger().Warn("target failed",
+					"container", target.Container,
+					"object", target.Object,
+					"source", target.Source,
+					"err", err,
+				)
+			}
 		}()
 	}
 	wg.Wait()
@@ -451,6 +482,7 @@ func (s *Syncer) apply(ctx context.Context, p prepared, target Target) (string, 
 	if _, ok, err := s.Storage.Stat(ctx, target.Container, target.Object); err != nil {
 		return "failed", err
 	} else if ok {
+		s.logger().Debug("target already present", "container", target.Container, "object", target.Object)
 		return "existing", nil
 	}
 
@@ -524,9 +556,16 @@ func (s *Syncer) parseSums(ctx context.Context, source string) (map[string]strin
 func (s *Syncer) upload(ctx context.Context, target Target, local string) error {
 	args := []string{"upload", target.Container, local, "--object-name", target.Object}
 	args = append(args, s.Config.SwiftArgs...)
+	s.logger().Info("uploading object", "container", target.Container, "object", target.Object, "source", target.Source)
+	start := time.Now()
 	if err := s.Runner.Run(ctx, s.Config.Swift, args...); err != nil {
 		return fmt.Errorf("upload %s/%s: %w", target.Container, target.Object, err)
 	}
+	s.logger().Info("uploaded object",
+		"container", target.Container,
+		"object", target.Object,
+		"duration", time.Since(start),
+	)
 	return nil
 }
 
@@ -549,6 +588,8 @@ func (s *Syncer) download(ctx context.Context, source string) (string, error) {
 	if cached, ok := s.downloads[source]; ok {
 		return cached, nil
 	}
+	start := time.Now()
+	s.logger().Info("downloading source", "source", source)
 	if err := os.MkdirAll(filepath.Dir(local), 0o755); err != nil {
 		return "", err
 	}
@@ -576,7 +617,8 @@ func (s *Syncer) download(ctx context.Context, source string) (string, error) {
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	if _, err := io.Copy(tmp, resp.Body); err != nil {
+	size, err := io.Copy(tmp, resp.Body)
+	if err != nil {
 		tmp.Close()
 		return "", fmt.Errorf("download %s: %w", source, err)
 	}
@@ -587,6 +629,11 @@ func (s *Syncer) download(ctx context.Context, source string) (string, error) {
 		return "", err
 	}
 	s.downloads[source] = local
+	s.logger().Info("downloaded source",
+		"source", source,
+		"bytes", size,
+		"duration", time.Since(start),
+	)
 	return local, nil
 }
 
@@ -610,6 +657,8 @@ func (s *Syncer) verify(ctx context.Context, p prepared, results []Result) error
 	if s.Index == nil {
 		return nil
 	}
+	s.logger().Info("verifying synced objects", "targets", len(p.targets))
+	start := time.Now()
 	if err := s.Index.Refresh(ctx, s.Storage); err != nil {
 		return fmt.Errorf("refresh index after upload: %w", err)
 	}
@@ -666,6 +715,7 @@ func (s *Syncer) verify(ctx context.Context, p prepared, results []Result) error
 			}
 		}
 	}
+	s.logger().Info("verified synced objects", "problems", len(errs), "duration", time.Since(start))
 	return errors.Join(errs...)
 }
 
