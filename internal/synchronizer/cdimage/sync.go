@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -140,7 +141,17 @@ type Syncer struct {
 	Logger  *slog.Logger
 
 	downloadsMu sync.Mutex
-	downloads   map[string]string
+	downloads   map[string]*download
+}
+
+// download is one source file staged in the work directory. refs counts the
+// callers currently using the file; the staging copy is removed when the last
+// reference is released, so the disk only holds what is in flight.
+type download struct {
+	mu   sync.Mutex
+	path string
+	err  error
+	refs int
 }
 
 // New returns a Syncer with defaults applied.
@@ -158,15 +169,26 @@ func New(cfg Config, st storage.Storage, idx *index.Index) *Syncer {
 
 type prepared struct {
 	targets    []Target
+	isoUnits   []isoUnit
 	sizeByPath map[string]int64
 	sumsSource map[string]string // source directory -> SHA256SUMS path
+	gpgSource  map[string]string // source directory -> SHA256SUMS.gpg path
+	translator *Translator
+}
+
+// isoUnit is an ISO plus the companion files that inherit its serial. The ISO
+// bytes are downloaded when the unit runs, not while the plan is built, so the
+// work directory only stages the ISOs currently being uploaded.
+type isoUnit struct {
+	primary    SourceFile
+	companions []SourceFile
 }
 
 // Run performs one complete sync pass.
 func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 	s.Config.normalize()
 	s.downloadsMu.Lock()
-	s.downloads = make(map[string]string)
+	s.downloads = make(map[string]*download)
 	s.downloadsMu.Unlock()
 	summary := Summary{DryRun: s.Config.DryRun}
 	var issues []error
@@ -194,14 +216,20 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 	if err != nil {
 		return summary, err
 	}
-	// This phase may download every ISO to read its .disk/info, so announce it
-	// rather than waiting for the target count to appear.
+	// Planning resolves non-ISO serials from the listing and leaves ISO serials
+	// to the upload pass, where each ISO is read and uploaded before the next
+	// batch is staged.
 	s.logger().Info("resolving serials and planning targets", "files", len(selected))
-	prep, prepareIssues := s.prepare(ctx, selected, catalog)
+	prep, prepareIssues := s.prepare(selected, catalog)
 	issues = append(issues, prepareIssues...)
 	summary.Issues = issueMessages(issues)
 	summary.Targets = len(prep.targets)
-	s.logger().Info("translated cdimage targets", "targets", summary.Targets, "issues", len(issues), "dry_run", s.Config.DryRun)
+	s.logger().Info("translated cdimage targets",
+		"targets", summary.Targets,
+		"iso_units", len(prep.isoUnits),
+		"issues", len(issues),
+		"dry_run", s.Config.DryRun,
+	)
 
 	if s.Config.DryRun {
 		summary.Planned = len(prep.targets)
@@ -214,8 +242,16 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 	if err := os.MkdirAll(s.Config.WorkDir, 0o755); err != nil {
 		return summary, fmt.Errorf("create work dir: %w", err)
 	}
-	s.logger().Info("starting upload pass", "targets", len(prep.targets))
+	s.logger().Info("starting upload pass", "targets", len(prep.targets), "iso_units", len(prep.isoUnits))
 	results := s.execute(ctx, prep)
+	// ISO units are resolved and uploaded one batch at a time: each source is
+	// staged only until its objects are uploaded, then removed from the cache.
+	isoResults, isoTargets, isoIssues := s.executeISOs(ctx, prep)
+	results = append(results, isoResults...)
+	prep.targets = append(prep.targets, isoTargets...)
+	issues = append(issues, isoIssues...)
+	summary.Targets = len(prep.targets)
+	summary.Issues = issueMessages(issues)
 	summary.Results = results
 	for _, result := range results {
 		switch result.Status {
@@ -237,9 +273,8 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 			return summary, err
 		}
 	}
-	// The staging copies are only needed until the pass is verified. Keeping
-	// them after a failed pass is useful for debugging; on success they are
-	// removed so the work directory does not grow without bound.
+	// Every staged source is normally released as soon as its objects are
+	// uploaded. This is a final safety net for anything left behind.
 	s.logger().Info("removing staged downloads")
 	if err := os.RemoveAll(filepath.Join(s.Config.WorkDir, "downloads")); err != nil {
 		return summary, fmt.Errorf("clean work dir: %w", err)
@@ -330,61 +365,75 @@ func (s *Syncer) catalogFromTargets(context.Context) (*images.Catalog, error) {
 // prepare resolves serials and translates the selected source files. Files
 // that cannot be translated are reported as issues and skipped; the remaining
 // files are still planned.
-func (s *Syncer) prepare(ctx context.Context, files []SourceFile, catalog *images.Catalog) (prepared, []error) {
+func (s *Syncer) prepare(files []SourceFile, catalog *images.Catalog) (prepared, []error) {
 	translator := NewTranslator(catalog)
 	translator.Learn(files)
 	p := prepared{
 		sizeByPath: make(map[string]int64),
 		sumsSource: make(map[string]string),
+		gpgSource:  make(map[string]string),
+		translator: translator,
 	}
 	var issues []error
 	for _, file := range files {
 		p.sizeByPath[file.Path] = file.Size
-		if baseName(file.Path) == "SHA256SUMS" {
+		switch baseName(file.Path) {
+		case "SHA256SUMS":
 			p.sumsSource[dirName(file.Path)] = file.Path
+		case "SHA256SUMS.gpg":
+			p.gpgSource[dirName(file.Path)] = file.Path
 		}
 	}
 
 	serials, errs := translator.MTimeSerials(files)
 	issues = append(issues, errs...)
-	skip := make(map[string]bool)
-	if !s.Config.DryRun {
-		// ISOs carry their authoritative serial in .disk/info. Dry-run must
-		// not download, so it reports the best-effort mtime plan instead.
-		for _, file := range files {
-			if IsChecksum(file.Path) {
-				continue
-			}
-			c, err := translator.candidate(file)
-			if err != nil {
-				// Plan reports the translation issue once for this file.
-				continue
-			}
-			if !c.primary || c.Extension != ".iso" {
-				continue
-			}
-			serial, err := s.isoSerial(ctx, file)
-			if err != nil {
-				issues = append(issues, err)
-				skip[file.Path] = true
-				continue
-			}
-			serials[file.Path] = serial
-		}
+
+	if s.Config.DryRun {
+		// Dry-run must not download, so it reports the best-effort mtime plan
+		// for ISOs instead of their authoritative .disk/info serials.
+		targets, errs := translator.Plan(files, serials)
+		issues = append(issues, errs...)
+		p.targets = targets
+		return p, dedupeIssues(issues)
 	}
 
-	planFiles := files
-	if len(skip) > 0 {
-		planFiles = make([]SourceFile, 0, len(files))
-		for _, file := range files {
-			if skip[file.Path] {
-				continue
-			}
-			if base, ok := companionBasePath(file.Path); ok && skip[base] {
-				continue
-			}
-			planFiles = append(planFiles, file)
+	// Reserve ISO primaries for the streaming pass. Their targets cannot be
+	// built until the ISO has been downloaded and its serial read, so keeping
+	// them out of the static plan is what bounds the staging directory.
+	units := make(map[string]*isoUnit)
+	var isoOrder []string
+	for _, file := range files {
+		if IsChecksum(file.Path) {
+			continue
 		}
+		c, err := translator.candidate(file)
+		if err != nil || !c.primary || c.Extension != ".iso" {
+			// Plan reports translation issues for whatever stays in planFiles.
+			continue
+		}
+		units[file.Path] = &isoUnit{primary: file}
+		isoOrder = append(isoOrder, file.Path)
+	}
+
+	planFiles := make([]SourceFile, 0, len(files))
+	for _, file := range files {
+		if _, ok := units[file.Path]; ok {
+			continue
+		}
+		if base, companion := companionBasePath(file.Path); companion {
+			if u, ok := units[base]; ok {
+				u.companions = append(u.companions, file)
+				continue
+			}
+		}
+		planFiles = append(planFiles, file)
+	}
+
+	// Keep the ISO units deterministic so results and logs are reproducible.
+	sort.Strings(isoOrder)
+	p.isoUnits = make([]isoUnit, 0, len(isoOrder))
+	for _, path := range isoOrder {
+		p.isoUnits = append(p.isoUnits, *units[path])
 	}
 
 	targets, errs := translator.Plan(planFiles, serials)
@@ -428,13 +477,8 @@ func issuesError(issues []error) error {
 	return fmt.Errorf("%d issue(s) encountered", len(issues))
 }
 
-// isoSerial downloads an ISO and reads its serial from .disk/info with bsdtar.
-func (s *Syncer) isoSerial(ctx context.Context, file SourceFile) (images.Serial, error) {
-	s.logger().Info("probing ISO serial", "path", file.Path, "size", file.Size)
-	local, err := s.download(ctx, file.Path)
-	if err != nil {
-		return images.Serial{}, fmt.Errorf("%s: %w", file.Path, err)
-	}
+// readISOSerial reads an ISO's serial from .disk/info with bsdtar.
+func (s *Syncer) readISOSerial(ctx context.Context, file SourceFile, local string) (images.Serial, error) {
 	info, err := s.Runner.Output(ctx, s.Config.Bsdtar, "-x", "-f", local, "-O", "./.disk/info")
 	if err != nil {
 		return images.Serial{}, fmt.Errorf("%s: read .disk/info: %w", file.Path, err)
@@ -474,10 +518,116 @@ func (s *Syncer) execute(ctx context.Context, p prepared) []Result {
 	return results
 }
 
+// executeISOs resolves ISO serials and uploads each ISO while it is staged.
+// Every unit downloads its primary source, reads the serial, uploads the
+// artifact and its companions/checksums, then releases the staging copy. ISO
+// bytes therefore never accumulate across the whole run.
+func (s *Syncer) executeISOs(ctx context.Context, p prepared) ([]Result, []Target, []error) {
+	if len(p.isoUnits) == 0 {
+		return nil, nil, nil
+	}
+	sem := make(chan struct{}, s.Config.Concurrency)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var results []Result
+	var targets []Target
+	var issues []error
+	for _, unit := range p.isoUnits {
+		unit := unit
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			unitResults, unitTargets, unitIssues := s.applyISOUnit(ctx, p, unit)
+			mu.Lock()
+			results = append(results, unitResults...)
+			targets = append(targets, unitTargets...)
+			issues = append(issues, unitIssues...)
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	return results, targets, issues
+}
+
+func (s *Syncer) applyISOUnit(ctx context.Context, p prepared, unit isoUnit) ([]Result, []Target, []error) {
+	s.logger().Info("downloading ISO for serial and upload", "path", unit.primary.Path, "size", unit.primary.Size)
+	local, err := s.download(ctx, unit.primary.Path)
+	if err != nil {
+		return nil, nil, []error{fmt.Errorf("%s: %w", unit.primary.Path, err)}
+	}
+	serial, err := s.readISOSerial(ctx, unit.primary, local)
+	if err != nil {
+		s.release(unit.primary.Path)
+		return nil, nil, []error{err}
+	}
+	primary, err := p.translator.Translate(unit.primary, SourceMeta{Serial: serial})
+	if err != nil {
+		s.release(unit.primary.Path)
+		return nil, nil, []error{err}
+	}
+
+	var results []Result
+	var targets []Target
+	var issues []error
+	record := func(target Target, status string, err error) {
+		targets = append(targets, target)
+		results = append(results, resultFor(target, status, err))
+		if err != nil {
+			s.logger().Warn("target failed",
+				"container", target.Container,
+				"object", target.Object,
+				"source", target.Source,
+				"err", err,
+			)
+		}
+	}
+
+	// Upload the ISO first and release its staging copy immediately. The
+	// companion and checksum targets below only need the resolved serial.
+	status, err := s.applyLocal(ctx, p, primary, local)
+	s.release(unit.primary.Path)
+	record(primary, status, err)
+
+	for _, file := range unit.companions {
+		companion, err := p.translator.Translate(file, SourceMeta{Serial: serial})
+		if err != nil {
+			issues = append(issues, err)
+			continue
+		}
+		status, err := s.apply(ctx, p, companion)
+		record(companion, status, err)
+	}
+
+	for _, target := range checksumTargetsFor(primary, p) {
+		status, err := s.apply(ctx, p, target)
+		record(target, status, err)
+	}
+	return results, targets, issues
+}
+
+// checksumTargetsFor expands a directory's SHA256SUMS sources under one
+// artifact's canonical name, mirroring Translator.Plan.
+func checksumTargetsFor(artifact Target, p prepared) []Target {
+	if artifact.Kind != KindArtifact {
+		return nil
+	}
+	dir := dirName(artifact.Source)
+	var targets []Target
+	if source, ok := p.sumsSource[dir]; ok {
+		targets = append(targets, checksumTarget(artifact, source, ".sha256"))
+	}
+	if source, ok := p.gpgSource[dir]; ok {
+		targets = append(targets, checksumTarget(artifact, source, ".sha256.gpg"))
+	}
+	return targets
+}
+
 func (s *Syncer) apply(ctx context.Context, p prepared, target Target) (string, error) {
-	if _, ok, err := s.Storage.Stat(ctx, target.Container, target.Object); err != nil {
+	if exists, err := s.targetExists(ctx, target); err != nil {
 		return "failed", err
-	} else if ok {
+	} else if exists {
 		s.logger().Debug("target already present", "container", target.Container, "object", target.Object)
 		return "existing", nil
 	}
@@ -486,6 +636,18 @@ func (s *Syncer) apply(ctx context.Context, p prepared, target Target) (string, 
 	if err != nil {
 		return "failed", err
 	}
+	defer s.release(target.Source)
+	return s.applyLocal(ctx, p, target, local)
+}
+
+// applyLocal uploads an already staged source.
+func (s *Syncer) applyLocal(ctx context.Context, p prepared, target Target, local string) (string, error) {
+	if exists, err := s.targetExists(ctx, target); err != nil {
+		return "failed", err
+	} else if exists {
+		s.logger().Debug("target already present", "container", target.Container, "object", target.Object)
+		return "existing", nil
+	}
 	if err := s.validate(ctx, p, target, local); err != nil {
 		return "failed", err
 	}
@@ -493,6 +655,14 @@ func (s *Syncer) apply(ctx context.Context, p prepared, target Target) (string, 
 		return "failed", err
 	}
 	return "uploaded", nil
+}
+
+func (s *Syncer) targetExists(ctx context.Context, target Target) (bool, error) {
+	_, ok, err := s.Storage.Stat(ctx, target.Container, target.Object)
+	if err != nil {
+		return false, err
+	}
+	return ok, nil
 }
 
 // validate checks size and, where the source SHA256SUMS lists the file, its
@@ -538,6 +708,7 @@ func (s *Syncer) parseSums(ctx context.Context, source string) (map[string]strin
 	if err != nil {
 		return nil, err
 	}
+	defer s.release(source)
 	data, err := os.ReadFile(local)
 	if err != nil {
 		return nil, err
@@ -565,25 +736,65 @@ func (s *Syncer) upload(ctx context.Context, target Target, local string) error 
 	return nil
 }
 
-// download fetches a source path over HTTP into the work directory and
-// returns the local path. Downloads are cached for one run only, so a source
-// file replaced between runs is fetched again rather than served stale bytes.
+// download stages a source path in the work directory and returns the local
+// path. Concurrent callers share one transfer; each must release the source
+// when done so the staging copy is removed as soon as the last user finishes.
 func (s *Syncer) download(ctx context.Context, source string) (string, error) {
 	if !fs.ValidPath(source) {
 		return "", fmt.Errorf("invalid source path %q", source)
 	}
-	local := filepath.Join(s.Config.WorkDir, "downloads", filepath.FromSlash(source))
 
-	// Hold the lock across the transfer: it keeps duplicate checksum
-	// downloads to one request and keeps the per-run cache simple.
+	s.downloadsMu.Lock()
+	if s.downloads == nil {
+		s.downloads = make(map[string]*download)
+	}
+	d := s.downloads[source]
+	if d == nil {
+		d = &download{}
+		s.downloads[source] = d
+	}
+	d.refs++
+	s.downloadsMu.Unlock()
+
+	d.mu.Lock()
+	if d.path == "" && d.err == nil {
+		d.path, d.err = s.fetch(ctx, source)
+	}
+	local, err := d.path, d.err
+	d.mu.Unlock()
+	if err != nil {
+		s.release(source)
+		return "", err
+	}
+	return local, nil
+}
+
+// release drops one reference to a staged source. The last reference removes
+// the file from the work directory.
+func (s *Syncer) release(source string) {
 	s.downloadsMu.Lock()
 	defer s.downloadsMu.Unlock()
-	if s.downloads == nil {
-		s.downloads = make(map[string]string)
+	d := s.downloads[source]
+	if d == nil {
+		return
 	}
-	if cached, ok := s.downloads[source]; ok {
-		return cached, nil
+	d.refs--
+	if d.refs > 0 {
+		return
 	}
+	delete(s.downloads, source)
+	if d.path != "" {
+		if err := os.Remove(d.path); err != nil && !os.IsNotExist(err) {
+			s.logger().Warn("remove staged source", "source", source, "err", err)
+		}
+	}
+}
+
+// fetch transfers one source file over HTTP into the work directory. It is
+// only called while the download entry is locked, so a source is transferred
+// at most once per run even when several targets need it.
+func (s *Syncer) fetch(ctx context.Context, source string) (string, error) {
+	local := filepath.Join(s.Config.WorkDir, "downloads", filepath.FromSlash(source))
 	start := time.Now()
 	s.logger().Info("downloading source", "source", source)
 	if err := os.MkdirAll(filepath.Dir(local), 0o755); err != nil {
@@ -624,7 +835,6 @@ func (s *Syncer) download(ctx context.Context, source string) (string, error) {
 	if err := os.Rename(tmpName, local); err != nil {
 		return "", err
 	}
-	s.downloads[source] = local
 	s.logger().Info("downloaded source",
 		"source", source,
 		"bytes", size,

@@ -72,17 +72,12 @@ listing and filtered to:
 - `SHA256SUMS` and `SHA256SUMS.gpg` as direct uploads; they are used as checksum
   sources and duplicated per artifact.
 
-### Deduplicate version and codename directories
+### One listing entry per file
 
-The source may expose the same release under both its version and its codename:
-
-```text
-ubuntu/releases/24.04/release/...
-ubuntu/releases/noble/release/...
-```
-
-Both map to the same canonical object. The sync canonicalises both to one target
-and relies on the index/HEAD gate to avoid a second upload.
+The rsync listing has one line per unique source file. Version/codename aliases
+are links rather than duplicate regular files, and the selector drops links, so
+the same artifact does not arrive twice under two directory names. Targets are
+therefore unique by construction and the planner does not deduplicate them.
 
 ## Canonical mapping
 
@@ -442,7 +437,6 @@ Extend `internal/vfs/layout_test.go` and add translation tests covering:
 - core stable mapping and dated/current aliases;
 - netboot tarball as an ordinary artifact;
 - checksum duplication and synthetic folder-level aliases;
-- version and codename source directories mapping to one target;
 - `+` architecture variants;
 - multiple serials of the same release, with newest-wins behaviour;
 - `latest` and checksum alias selection across serials;
@@ -540,8 +534,9 @@ the long listing into `SourceFile` records:
 
 For each candidate source file:
 
-- if `.iso`, download to the work directory and run `bsdtar -x -f ... -O
-  ./.disk/info`; parse the line; validate; get the serial;
+- if `.iso`, defer it to the upload pass, where it is downloaded once and
+  `bsdtar -x -f ... -O ./.disk/info` supplies the serial immediately before the
+  ISO is uploaded;
 - otherwise use the source mtime, grouped by artifact identity for the daily
   counter;
 - for companion files, copy the serial of the artifact they accompany;
@@ -557,9 +552,8 @@ For each source file produce one or more `Target` records:
   directory;
 - companion target: same serial as the artifact.
 
-Deduplicate targets by `(container, object)`. If two source paths map to the same
-target, keep the first deterministic source (prefer the version directory over the
-codename directory, or sort by path).
+The rsync inventory already contains one entry per file, so each source path
+produces its own target without a deduplication pass.
 
 ### 5. Add-only gate
 
@@ -579,8 +573,13 @@ For each missing target:
 - validate size and SHA256 against the source `SHA256SUMS` when available;
 - upload with `swift upload <container> <file> --object-name <object>`;
 - use the configured content type/headers as needed;
-- remove the staging file on success;
+- remove the staging file as soon as its last target has been uploaded;
 - record the result.
+
+The staging directory only holds the files currently being uploaded, at most
+`concurrency` of them. ISOs are resolved and uploaded in the same pass rather
+than being downloaded ahead of the plan, because their serial (and therefore
+their canonical name) is only known after the bytes are staged.
 
 For checksum targets, upload the same source bytes under each canonical artifact's
 `.sha256`/`.sha256.gpg` name. Do not split or rewrite the checksum file.
@@ -623,7 +622,7 @@ existing objects.
   round-trip canonical → virtual → canonical.
 - `internal/synchronizer/cdimage`: source path parsing, product mapping,
   server/WSL special case, core, netboot tarballs, companion files, checksum
-  groups, deduplication, serial assignment from mtime.
+  groups, serial assignment from mtime.
 - `cmd/cdimage-sync`: config parsing, dry-run plan, add-only gate, upload command
   construction, verification.
 
@@ -634,7 +633,7 @@ existing objects.
   the expected canonical files in a fake Swift directory.
 - A fake storage/index to verify the vfs projection after upload.
 - Cases:
-  - desktop release with version and codename directories;
+  - desktop release;
   - server live/preinstalled and WSL;
   - core stable with dated/current;
   - netboot tarball with no expansion;
@@ -664,7 +663,6 @@ existing objects.
 
 4. **Source inventory**
    - rsync list parser and filters;
-   - version/codename deduplication;
    - dry-run plan.
 
 5. **Metadata and download**

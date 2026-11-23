@@ -123,7 +123,7 @@ func (t *Translator) Translate(file SourceFile, meta SourceMeta) (Target, error)
 
 // candidate is a source file translated to its canonical fields, before a
 // serial is attached. Identity is used to group several builds of the same
-// artifact and to deduplicate version/codename source directories.
+// artifact.
 type candidate struct {
 	Container    string
 	Product      string

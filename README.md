@@ -64,6 +64,12 @@ A second run is therefore idempotent, and a rebuilt image with a new serial
 becomes a new object while the old one is kept. The vfs serves the newest release
 and serial on every shared legacy path.
 
+Artifacts are staged in `work_dir` only while they are in flight: each source is
+downloaded, uploaded, and removed from the staging directory, with at most
+`concurrency` files staged at once. ISO serials are read from the staged ISO
+immediately before its upload, so the work directory does not need room for the
+whole source tree.
+
 ```sh
 # Prerequisites: rsync, bsdtar (libarchive-tools) and the swift client.
 go build ./cmd/cdimage-sync

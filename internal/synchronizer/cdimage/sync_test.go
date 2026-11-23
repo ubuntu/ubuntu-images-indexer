@@ -376,11 +376,9 @@ func TestSyncEndToEnd(t *testing.T) {
 	}
 }
 
-// TestSyncMultipleSerials checks that a newer build of an existing release is
-// added while the old object is kept, and that the vfs serves the newer one.
-// TestSyncEmptyStore checks a first sync against an empty store: the source's
-// codename directory teaches the translator the codename for the numeric
-// release directory, and ubuntu-core resolves through the same series.
+// TestSyncEmptyStore checks a first sync against an empty store: a
+// codename-keyed source directory teaches the translator its series, and
+// ubuntu-core resolves through the same series.
 func TestSyncEmptyStore(t *testing.T) {
 	env := newTestEnv(t)
 	if err := os.RemoveAll(env.store.root); err != nil {
@@ -391,10 +389,8 @@ func TestSyncEmptyStore(t *testing.T) {
 	sums := sumsFor(map[string]string{"ubuntu-24.04.5-desktop-amd64.iso": desktop})
 	core := "core bytes"
 	coreSums := sumsFor(map[string]string{"ubuntu-core-24-amd64.img.xz": core})
-	for _, dir := range []string{"24.04", "noble"} {
-		env.add("ubuntu/releases/"+dir+"/release/ubuntu-24.04.5-desktop-amd64.iso", desktop, at)
-		env.add("ubuntu/releases/"+dir+"/release/SHA256SUMS", sums, at)
-	}
+	env.add("ubuntu/releases/noble/release/ubuntu-24.04.5-desktop-amd64.iso", desktop, at)
+	env.add("ubuntu/releases/noble/release/SHA256SUMS", sums, at)
 	env.add("ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz", core, at)
 	env.add("ubuntu-core/24/stable/20261015.1/SHA256SUMS", coreSums, at)
 
@@ -405,7 +401,6 @@ func TestSyncEmptyStore(t *testing.T) {
 	if summary.Uploaded == 0 || summary.Failed != 0 {
 		t.Errorf("summary = %+v", summary)
 	}
-	// Both source directories canonicalise to one object.
 	desktopPath := filepath.Join(env.store.root, "noble", "24.04.5", "ubuntu", "ubuntu_desktop_24.04.5_amd64_20260423-1.iso")
 	if b, err := os.ReadFile(desktopPath); err != nil || string(b) != desktop {
 		t.Errorf("desktop object = %q, %v", b, err)
@@ -441,6 +436,8 @@ func TestSyncDryRunReportsAllIssues(t *testing.T) {
 	}
 }
 
+// TestSyncMultipleSerials checks that a newer build of an existing release is
+// added while the old object is kept, and that the vfs serves the newer one.
 func TestSyncMultipleSerials(t *testing.T) {
 	env := newTestEnv(t)
 	at := time.Date(2026, 4, 23, 10, 0, 0, 0, time.UTC)
@@ -520,6 +517,57 @@ func TestFilterIncludeExclude(t *testing.T) {
 	got := s.filter(files)
 	if len(got) != 1 || got[0].Path != "ubuntu/releases/24.04/release/keep.iso" {
 		t.Errorf("filter = %+v", got)
+	}
+}
+
+// TestSyncStagesISOsWhileUploading checks that ISOs are not all downloaded
+// before the first upload. With one worker, only the ISO currently being
+// uploaded may be staged.
+func TestSyncStagesISOsWhileUploading(t *testing.T) {
+	env := newTestEnv(t)
+	at := time.Date(2026, 4, 23, 10, 0, 0, 0, time.UTC)
+	env.add("ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", "desktop image bytes", at)
+	env.add("ubuntu/releases/26.04/release/ubuntu-26.04-live-server-amd64.iso", "server image bytes", at)
+
+	countLog := filepath.Join(env.dir, "staged.log")
+	env.writeScript("swift", fmt.Sprintf(`#!/bin/sh
+set -e
+container="$2"
+file="$3"
+object="$5"
+find %q -type f | wc -l >> %q
+dst=%q/"$container"/"$object"
+mkdir -p "$(dirname "$dst")"
+cp "$file" "$dst"
+`, filepath.Join(env.workDir, "downloads"), countLog, env.store.root))
+
+	if err := os.WriteFile(env.listingPath, []byte(env.listing()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := env.config(false)
+	cfg.Concurrency = 1
+	syncer := New(cfg, env.store, index.New())
+	syncer.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	summary, err := syncer.Run(context.Background())
+	if err != nil {
+		t.Fatalf("sync: %v\n%+v", err, summary)
+	}
+	if summary.Uploaded != 2 || summary.Failed != 0 {
+		t.Fatalf("summary = %+v; want two uploads", summary)
+	}
+
+	data, err := os.ReadFile(countLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Fields(string(data))
+	if len(lines) != 2 {
+		t.Fatalf("recorded %d uploads; want 2 (%q)", len(lines), data)
+	}
+	for _, line := range lines {
+		if line != "1" {
+			t.Errorf("staged file count at upload = %s; want 1", line)
+		}
 	}
 }
 

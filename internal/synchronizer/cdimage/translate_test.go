@@ -182,14 +182,10 @@ func TestLearnFromSource(t *testing.T) {
 	}
 }
 
-func TestPlanChecksumsAndDedup(t *testing.T) {
+func TestPlanChecksums(t *testing.T) {
 	tr := NewTranslator(testCatalog(t))
 	at := time.Date(2026, 4, 23, 12, 0, 0, 0, time.UTC)
 	files := []SourceFile{
-		source("ubuntu/releases/noble/release/ubuntu-24.04.5-desktop-amd64.iso", at),
-		source("ubuntu/releases/noble/release/ubuntu-24.04.5-desktop-amd64.iso.manifest", at),
-		source("ubuntu/releases/noble/release/SHA256SUMS", at),
-		source("ubuntu/releases/noble/release/SHA256SUMS.gpg", at),
 		source("ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", at),
 		source("ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso.manifest", at),
 		source("ubuntu/releases/24.04/release/SHA256SUMS", at),
@@ -197,7 +193,6 @@ func TestPlanChecksumsAndDedup(t *testing.T) {
 	}
 	ser := serial(t, "20260423.1")
 	serials := map[string]images.Serial{
-		"ubuntu/releases/noble/release/ubuntu-24.04.5-desktop-amd64.iso": ser,
 		"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso": ser,
 	}
 	targets, issues := tr.Plan(files, serials)
@@ -247,24 +242,24 @@ func TestPlanNetbootChecksums(t *testing.T) {
 
 func TestMTimeSerials(t *testing.T) {
 	tr := NewTranslator(testCatalog(t))
-	early := time.Date(2026, 4, 23, 10, 0, 0, 0, time.UTC)
-	late := time.Date(2026, 4, 23, 11, 0, 0, 0, time.UTC)
+	early := time.Date(2026, 10, 15, 10, 0, 0, 0, time.UTC)
+	late := time.Date(2026, 10, 15, 11, 0, 0, 0, time.UTC)
 	files := []SourceFile{
-		source("ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso.manifest", late),
-		source("ubuntu/releases/noble/release/ubuntu-24.04.5-desktop-amd64.iso", late),
-		source("ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", early),
+		source("ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz.manifest", late),
+		source("ubuntu-core/24/stable/20261015.2/ubuntu-core-24-amd64.img.xz", late),
+		source("ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz", early),
 	}
 	serials, issues := tr.MTimeSerials(files)
 	if len(issues) > 0 {
 		t.Fatalf("MTimeSerials: %v", issues)
 	}
-	if got := serials["ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso"].String(); got != "20260423" {
-		t.Errorf("early serial = %q; want 20260423", got)
+	if got := serials["ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz"].String(); got != "20261015" {
+		t.Errorf("early serial = %q; want 20261015", got)
 	}
-	if got := serials["ubuntu/releases/noble/release/ubuntu-24.04.5-desktop-amd64.iso"].String(); got != "20260423-1" {
-		t.Errorf("late serial = %q; want 20260423-1", got)
+	if got := serials["ubuntu-core/24/stable/20261015.2/ubuntu-core-24-amd64.img.xz"].String(); got != "20261015-1" {
+		t.Errorf("late serial = %q; want 20261015-1", got)
 	}
-	if _, ok := serials["ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso.manifest"]; ok {
+	if _, ok := serials["ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz.manifest"]; ok {
 		t.Error("companion was assigned its own mtime serial")
 	}
 }

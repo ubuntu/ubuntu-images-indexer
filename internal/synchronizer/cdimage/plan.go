@@ -10,9 +10,7 @@ import (
 
 // Plan translates a selected source inventory into canonical targets. serials
 // must carry the resolved serial for every primary artifact source path;
-// companions and checksum duplicates inherit it. Targets are deduplicated by
-// (container, object), keeping the lexicographically first source so that a
-// version directory wins over its codename sibling. Files that cannot be
+// companions and checksum duplicates inherit it. Files that cannot be
 // translated are reported as issues and skipped so one bad name does not hide
 // the rest of the plan.
 func (t *Translator) Plan(files []SourceFile, serials map[string]images.Serial) ([]Target, []error) {
@@ -64,7 +62,7 @@ func (t *Translator) Plan(files []SourceFile, serials map[string]images.Serial) 
 		}
 	}
 	targets = append(targets, checksumTargets...)
-	return dedupe(targets), issues
+	return targets, issues
 }
 
 func checksumTarget(artifact Target, source, suffix string) Target {
@@ -93,35 +91,10 @@ func resolveSerial(path string, serials map[string]images.Serial) (images.Serial
 	return images.Serial{}, fmt.Errorf("%s: no serial resolved", path)
 }
 
-func dedupe(targets []Target) []Target {
-	slices.SortFunc(targets, func(a, b Target) int {
-		if n := strings.Compare(a.Container, b.Container); n != 0 {
-			return n
-		}
-		if n := strings.Compare(a.Object, b.Object); n != 0 {
-			return n
-		}
-		return strings.Compare(a.Source, b.Source)
-	})
-	out := targets[:0]
-	last := ""
-	for _, target := range targets {
-		key := target.Container + "\x00" + target.Object
-		if key == last {
-			continue
-		}
-		last = key
-		out = append(out, target)
-	}
-	return out
-}
-
 // MTimeSerials assigns serials to non-checksum, primary artifacts from their
-// modification times. Files mirroring the same artifact under both a version
-// and a codename directory share an identity; when they also share a build
-// time they get the same serial. Distinct builds of one identity on the same
-// day get increasing build counters in mtime order. Files that cannot be
-// translated are reported as issues and skipped.
+// modification times. Distinct builds of one identity on the same day get
+// increasing build counters in mtime order. Files that cannot be translated
+// are reported as issues and skipped.
 func (t *Translator) MTimeSerials(files []SourceFile) (map[string]images.Serial, []error) {
 	type day struct {
 		date  images.Serial
