@@ -91,6 +91,9 @@ func parseSize(s string) (int64, error) {
 		return 0, fmt.Errorf("empty size")
 	}
 	for i := 0; i < len(s); i++ {
+		if s[i] == '.' {
+			continue
+		}
 		if s[i] < '0' || s[i] > '9' {
 			return 0, fmt.Errorf("malformed size %q", s)
 		}

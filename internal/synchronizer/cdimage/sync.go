@@ -232,7 +232,7 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 
 // inventory runs the rsync listing of the source tree.
 func (s *Syncer) inventory(ctx context.Context) ([]SourceFile, error) {
-	out, err := s.Runner.Output(ctx, s.Config.Rsync, "-r", "--list-only", s.Config.RsyncURL)
+	out, err := s.Runner.Output(ctx, s.Config.Rsync, "-r", "--list-only", "--no-motd", s.Config.RsyncURL)
 	if err != nil {
 		return nil, fmt.Errorf("rsync inventory: %w", err)
 	}

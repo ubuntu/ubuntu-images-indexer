@@ -482,9 +482,12 @@ func TestUploadCommand(t *testing.T) {
 func TestFilterIncludeExclude(t *testing.T) {
 	s := &Syncer{Config: Config{
 		Include: []string{"*/releases/*/release/*"},
-		Exclude: []string{"*/releases/*/release/skip*"},
+		Exclude: []string{"*/releases/*/release/skip*", "*.htaccess", "*.html", "*.ico"},
 	}}
 	files := []SourceFile{
+		{Path: "ubuntu/releases/24.04/release/.htaccess"},
+		{Path: "ubuntu/releases/24.04/release/HEADER.html"},
+		{Path: "ubuntu/releases/24.04/release/favicon.ico"},
 		{Path: "ubuntu/releases/24.04/release/keep.iso"},
 		{Path: "ubuntu/releases/24.04/release/skip.iso"},
 		{Path: "ubuntu-core/24/stable/current/keep.img.xz"},
