@@ -484,7 +484,7 @@ func parseArchExtension(s string) (arch, ext string, ok bool) {
 // Longer extensions come first so .img.xz.manifest splits as .img.xz, not .img
 // or .xz.
 var primaryExtensions = []string{
-	".squashfs", ".img.xz", ".tar.gz", ".tar.xz", ".qcow2", ".vhdx",
+	".squashfs", ".img.gz", ".img.xz", ".tar.gz", ".tar.xz", ".qcow2", ".vhdx",
 	".iso", ".img", ".wsl", ".tar", ".vhd", ".ova", ".raw", ".zip",
 }
 
