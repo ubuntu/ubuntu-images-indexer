@@ -416,6 +416,31 @@ func TestSyncEmptyStore(t *testing.T) {
 	}
 }
 
+func TestSyncDryRunReportsAllIssues(t *testing.T) {
+	env := newTestEnv(t)
+	at := time.Date(2026, 4, 23, 10, 0, 0, 0, time.UTC)
+	desktop := "desktop bytes"
+	env.add("ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", desktop, at)
+	env.add("ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-mips64el.iso", desktop, at)
+	env.add("ubuntu-core/24/stable/20261015.1/.publish_info", "metadata", at)
+
+	summary, err := env.sync(context.Background(), true)
+	if err == nil {
+		t.Fatal("dry run succeeded; want the translation issues reported")
+	}
+	if summary.Planned == 0 {
+		t.Errorf("summary = %+v; want the valid file still planned", summary)
+	}
+	for _, want := range []string{
+		"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-mips64el.iso",
+		"ubuntu-core/24/stable/20261015.1/.publish_info",
+	} {
+		if !slices.ContainsFunc(summary.Issues, func(issue string) bool { return strings.Contains(issue, want) }) {
+			t.Errorf("issues = %v; want one for %s", summary.Issues, want)
+		}
+	}
+}
+
 func TestSyncMultipleSerials(t *testing.T) {
 	env := newTestEnv(t)
 	at := time.Date(2026, 4, 23, 10, 0, 0, 0, time.UTC)

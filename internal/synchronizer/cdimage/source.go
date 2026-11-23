@@ -29,8 +29,13 @@ type SourceFile struct {
 //
 //	-rw-r--r--  1234 2026/04/23 12:34:56 ubuntu/releases/24.04/release/file
 //	lrwxrwxrwx    0 2026/04/23 12:34:56 current -> 20260423.1
-func ParseListing(r io.Reader) ([]SourceFile, error) {
+//
+// Every malformed line is returned as a separate issue while the lines that
+// did parse are still kept, so a single bad line does not hide the rest of the
+// source tree.
+func ParseListing(r io.Reader) ([]SourceFile, []error) {
 	var files []SourceFile
+	var issues []error
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	for line := 1; scanner.Scan(); line++ {
@@ -40,14 +45,15 @@ func ParseListing(r io.Reader) ([]SourceFile, error) {
 		}
 		file, err := parseListingLine(text)
 		if err != nil {
-			return nil, fmt.Errorf("listing line %d: %w", line, err)
+			issues = append(issues, fmt.Errorf("listing line %d: %w", line, err))
+			continue
 		}
 		files = append(files, file)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, err
+		issues = append(issues, err)
 	}
-	return files, nil
+	return files, issues
 }
 
 func parseListingLine(line string) (SourceFile, error) {
@@ -91,7 +97,9 @@ func parseSize(s string) (int64, error) {
 		return 0, fmt.Errorf("empty size")
 	}
 	for i := 0; i < len(s); i++ {
-		if s[i] == '.' {
+		// rsync groups large sizes with the locale's thousands separator,
+		// so accept both common forms ("4,096" and "4.096").
+		if s[i] == ',' || s[i] == '.' {
 			continue
 		}
 		if s[i] < '0' || s[i] > '9' {

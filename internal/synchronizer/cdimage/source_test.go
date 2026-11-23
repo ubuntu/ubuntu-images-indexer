@@ -1,21 +1,22 @@
 package cdimage
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestParseListing(t *testing.T) {
-	listing := `drwxr-xr-x          4096 2026/04/23 12:34:56 .
-drwxr-xr-x          4096 2026/04/23 12:34:56 ubuntu
-drwxr-xr-x          4096 2026/04/23 12:34:56 ubuntu/releases
--rw-r--r--  1234567890 2026/04/23 12:34:56 ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso
-lrwxrwxrwx            0 2026/04/23 12:34:56 ubuntu-core/24/stable/current -> 20261015.1
+	listing := `drwxr-xr-x          4,096 2026/04/23 12:34:56 .
+drwxr-xr-x          4,096 2026/04/23 12:34:56 ubuntu
+drwxr-xr-x          4,096 2026/04/23 12:34:56 ubuntu/releases
+-rw-r--r--  1,234,567,890 2026/04/23 12:34:56 ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso
+lrwxrwxrwx              0 2026/04/23 12:34:56 ubuntu-core/24/stable/current -> 20261015.1
 `
-	files, err := ParseListing(strings.NewReader(listing))
-	if err != nil {
-		t.Fatalf("ParseListing: %v", err)
+	files, issues := ParseListing(strings.NewReader(listing))
+	if len(issues) > 0 {
+		t.Fatalf("ParseListing: %v", issues)
 	}
 	if len(files) != 5 {
 		t.Fatalf("files = %+v; want 5 entries", files)
@@ -34,6 +35,25 @@ lrwxrwxrwx            0 2026/04/23 12:34:56 ubuntu-core/24/stable/current -> 202
 	link := files[4]
 	if !link.IsLink || link.Path != "ubuntu-core/24/stable/current" || link.LinkTo != "20261015.1" {
 		t.Errorf("link entry = %+v", link)
+	}
+}
+
+func TestParseListingReportsAllIssues(t *testing.T) {
+	listing := `-rw-r--r-- 10 not-a-date ubuntu/releases/24.04/release/bad.iso
+-rw-r--r-- 20 2026/04/23 12:34:56 ubuntu/releases/24.04/release/good.iso
+garbage
+`
+	files, issues := ParseListing(strings.NewReader(listing))
+	if len(issues) != 2 {
+		t.Fatalf("ParseListing issues = %v; want 2", issues)
+	}
+	if len(files) != 1 || files[0].Path != "ubuntu/releases/24.04/release/good.iso" {
+		t.Errorf("files = %+v; want the one valid entry", files)
+	}
+	for _, want := range []string{"listing line 1:", "listing line 3:"} {
+		if !slices.ContainsFunc(issues, func(issue error) bool { return strings.HasPrefix(issue.Error(), want) }) {
+			t.Errorf("issues = %v; want one starting with %q", issues, want)
+		}
 	}
 }
 

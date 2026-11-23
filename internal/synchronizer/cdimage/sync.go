@@ -125,6 +125,7 @@ type Summary struct {
 	Failed   int      `json:"failed"`
 	DryRun   bool     `json:"dry_run"`
 	Error    string   `json:"error,omitempty"`
+	Issues   []string `json:"issues,omitempty"`
 	Results  []Result `json:"results,omitempty"`
 }
 
@@ -167,33 +168,35 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 	s.downloads = make(map[string]string)
 	s.downloadsMu.Unlock()
 	summary := Summary{DryRun: s.Config.DryRun}
+	var issues []error
 
-	files, err := s.inventory(ctx)
+	files, inventoryIssues, err := s.inventory(ctx)
 	if err != nil {
 		return summary, err
 	}
+	issues = append(issues, inventoryIssues...)
 	summary.Listed = len(files)
 	selected := s.filter(Select(files))
 	summary.Selected = len(selected)
 	s.logger().Info("inventoried cdimage source", "listed", summary.Listed, "selected", summary.Selected)
+	summary.Issues = issueMessages(issues)
 
 	catalog, err := s.loadCatalog(ctx)
 	if err != nil {
 		return summary, err
 	}
-	prep, err := s.prepare(ctx, selected, catalog)
-	if err != nil {
-		return summary, err
-	}
+	prep, prepareIssues := s.prepare(ctx, selected, catalog)
+	issues = append(issues, prepareIssues...)
+	summary.Issues = issueMessages(issues)
 	summary.Targets = len(prep.targets)
-	s.logger().Info("translated cdimage targets", "targets", summary.Targets, "dry_run", s.Config.DryRun)
+	s.logger().Info("translated cdimage targets", "targets", summary.Targets, "issues", len(issues), "dry_run", s.Config.DryRun)
 
 	if s.Config.DryRun {
 		summary.Planned = len(prep.targets)
 		for _, target := range prep.targets {
 			summary.Results = append(summary.Results, resultFor(target, "planned", nil))
 		}
-		return summary, nil
+		return summary, issuesError(issues)
 	}
 
 	if err := os.MkdirAll(s.Config.WorkDir, 0o755); err != nil {
@@ -227,20 +230,25 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 	if err := os.RemoveAll(filepath.Join(s.Config.WorkDir, "downloads")); err != nil {
 		return summary, fmt.Errorf("clean work dir: %w", err)
 	}
+	if len(issues) > 0 {
+		return summary, issuesError(issues)
+	}
 	return summary, nil
 }
 
-// inventory runs the rsync listing of the source tree.
-func (s *Syncer) inventory(ctx context.Context) ([]SourceFile, error) {
+// inventory runs the rsync listing of the source tree. Malformed listing lines
+// are returned as issues so the caller can report them all while still using
+// the lines that parsed.
+func (s *Syncer) inventory(ctx context.Context) ([]SourceFile, []error, error) {
 	out, err := s.Runner.Output(ctx, s.Config.Rsync, "-r", "--list-only", "--no-motd", s.Config.RsyncURL)
 	if err != nil {
-		return nil, fmt.Errorf("rsync inventory: %w", err)
+		return nil, nil, fmt.Errorf("rsync inventory: %w", err)
 	}
-	files, err := ParseListing(bytes.NewReader(out))
-	if err != nil {
-		return nil, fmt.Errorf("parse rsync inventory: %w", err)
+	files, issues := ParseListing(bytes.NewReader(out))
+	for i, issue := range issues {
+		issues[i] = fmt.Errorf("parse rsync inventory: %w", issue)
 	}
-	return files, nil
+	return files, issues, nil
 }
 
 // filter applies the optional include/exclude globs and debugging limits on
@@ -297,14 +305,17 @@ func (s *Syncer) catalogFromTargets(context.Context) (*images.Catalog, error) {
 	return images.NewCatalog(nil), nil
 }
 
-// prepare resolves serials and translates the selected source files.
-func (s *Syncer) prepare(ctx context.Context, files []SourceFile, catalog *images.Catalog) (prepared, error) {
+// prepare resolves serials and translates the selected source files. Files
+// that cannot be translated are reported as issues and skipped; the remaining
+// files are still planned.
+func (s *Syncer) prepare(ctx context.Context, files []SourceFile, catalog *images.Catalog) (prepared, []error) {
 	translator := NewTranslator(catalog)
 	translator.Learn(files)
 	p := prepared{
 		sizeByPath: make(map[string]int64),
 		sumsSource: make(map[string]string),
 	}
+	var issues []error
 	for _, file := range files {
 		p.sizeByPath[file.Path] = file.Size
 		if baseName(file.Path) == "SHA256SUMS" {
@@ -312,10 +323,9 @@ func (s *Syncer) prepare(ctx context.Context, files []SourceFile, catalog *image
 		}
 	}
 
-	serials, err := translator.MTimeSerials(files)
-	if err != nil {
-		return prepared{}, fmt.Errorf("assign mtime serials: %w", err)
-	}
+	serials, errs := translator.MTimeSerials(files)
+	issues = append(issues, errs...)
+	skip := make(map[string]bool)
 	if !s.Config.DryRun {
 		// ISOs carry their authoritative serial in .disk/info. Dry-run must
 		// not download, so it reports the best-effort mtime plan instead.
@@ -325,25 +335,75 @@ func (s *Syncer) prepare(ctx context.Context, files []SourceFile, catalog *image
 			}
 			c, err := translator.candidate(file)
 			if err != nil {
-				return prepared{}, err
+				// Plan reports the translation issue once for this file.
+				continue
 			}
 			if !c.primary || c.Extension != ".iso" {
 				continue
 			}
 			serial, err := s.isoSerial(ctx, file, catalog)
 			if err != nil {
-				return prepared{}, err
+				issues = append(issues, err)
+				skip[file.Path] = true
+				continue
 			}
 			serials[file.Path] = serial
 		}
 	}
 
-	targets, err := translator.Plan(files, serials)
-	if err != nil {
-		return prepared{}, fmt.Errorf("translate source: %w", err)
+	planFiles := files
+	if len(skip) > 0 {
+		planFiles = make([]SourceFile, 0, len(files))
+		for _, file := range files {
+			if skip[file.Path] {
+				continue
+			}
+			if base, ok := companionBasePath(file.Path); ok && skip[base] {
+				continue
+			}
+			planFiles = append(planFiles, file)
+		}
 	}
+
+	targets, errs := translator.Plan(planFiles, serials)
+	issues = append(issues, errs...)
 	p.targets = targets
-	return p, nil
+	return p, dedupeIssues(issues)
+}
+
+// dedupeIssues drops repeated messages while preserving their order. Serial
+// assignment and planning share the same candidate validation, so a bad source
+// name would otherwise be reported twice.
+func dedupeIssues(issues []error) []error {
+	seen := make(map[string]bool, len(issues))
+	out := make([]error, 0, len(issues))
+	for _, issue := range issues {
+		msg := issue.Error()
+		if seen[msg] {
+			continue
+		}
+		seen[msg] = true
+		out = append(out, issue)
+	}
+	return out
+}
+
+func issueMessages(issues []error) []string {
+	if len(issues) == 0 {
+		return nil
+	}
+	out := make([]string, len(issues))
+	for i, issue := range issues {
+		out[i] = issue.Error()
+	}
+	return out
+}
+
+func issuesError(issues []error) error {
+	if len(issues) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d issue(s) encountered", len(issues))
 }
 
 // isoSerial downloads an ISO, reads .disk/info with bsdtar and validates it

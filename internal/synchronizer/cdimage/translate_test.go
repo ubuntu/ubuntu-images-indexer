@@ -101,6 +101,16 @@ func TestTranslate(t *testing.T) {
 			Target{Container: "resolute", Object: "26.04/ubuntu-server/ubuntu-server_preinstalled_26.04_arm64_20260418.img.xz", Kind: KindArtifact, Serial: serial(t, "20260418"), Product: "ubuntu-server", Release: "26.04"},
 		},
 		{
+			"ubuntu/releases/26.04/release/ubuntu-26.04-desktop-amd64v3.iso",
+			SourceMeta{Serial: serial(t, "20260418")},
+			Target{Container: "resolute", Object: "26.04/ubuntu/ubuntu_desktop_26.04_amd64v3_20260418.iso", Kind: KindArtifact, Serial: serial(t, "20260418"), Product: "ubuntu", Release: "26.04"},
+		},
+		{
+			"ubuntu/releases/24.04/release/ubuntu-24.04.5-server-powerpc.iso",
+			SourceMeta{Serial: serial(t, "20260423.1")},
+			Target{Container: "noble", Object: "24.04.5/ubuntu-server/ubuntu-server_24.04.5_powerpc_20260423-1.iso", Kind: KindArtifact, Serial: serial(t, "20260423.1"), Product: "ubuntu-server", Release: "24.04.5"},
+		},
+		{
 			"ubuntu/releases/26.04/release/ubuntu-26.04-wsl-amd64.wsl",
 			SourceMeta{Serial: serial(t, "20260418")},
 			Target{Container: "resolute", Object: "26.04/ubuntu-wsl/ubuntu-wsl_26.04_amd64_20260418.wsl", Kind: KindArtifact, Serial: serial(t, "20260418"), Product: "ubuntu-wsl", Release: "26.04"},
@@ -190,9 +200,9 @@ func TestPlanChecksumsAndDedup(t *testing.T) {
 		"ubuntu/releases/noble/release/ubuntu-24.04.5-desktop-amd64.iso": ser,
 		"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso": ser,
 	}
-	targets, err := tr.Plan(files, serials)
-	if err != nil {
-		t.Fatalf("Plan: %v", err)
+	targets, issues := tr.Plan(files, serials)
+	if len(issues) > 0 {
+		t.Fatalf("Plan: %v", issues)
 	}
 	want := []Target{
 		{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso", Source: "ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", Kind: KindArtifact, Serial: ser, Product: "ubuntu", Release: "24.04.5"},
@@ -218,11 +228,11 @@ func TestPlanNetbootChecksums(t *testing.T) {
 		source("ubuntu/releases/24.04/release/SHA256SUMS", at),
 	}
 	ser := serial(t, "20260423.1")
-	targets, err := tr.Plan(files, map[string]images.Serial{
+	targets, issues := tr.Plan(files, map[string]images.Serial{
 		"ubuntu/releases/24.04/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz": ser,
 	})
-	if err != nil {
-		t.Fatalf("Plan: %v", err)
+	if len(issues) > 0 {
+		t.Fatalf("Plan: %v", issues)
 	}
 	if len(targets) != 2 {
 		t.Fatalf("targets = %+v; want artifact and checksum", targets)
@@ -244,9 +254,9 @@ func TestMTimeSerials(t *testing.T) {
 		source("ubuntu/releases/noble/release/ubuntu-24.04.5-desktop-amd64.iso", late),
 		source("ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", early),
 	}
-	serials, err := tr.MTimeSerials(files)
-	if err != nil {
-		t.Fatalf("MTimeSerials: %v", err)
+	serials, issues := tr.MTimeSerials(files)
+	if len(issues) > 0 {
+		t.Fatalf("MTimeSerials: %v", issues)
 	}
 	if got := serials["ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso"].String(); got != "20260423" {
 		t.Errorf("early serial = %q; want 20260423", got)

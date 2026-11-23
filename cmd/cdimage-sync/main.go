@@ -108,6 +108,9 @@ func printSummary(summary cdimage.Summary) {
 		}
 		fmt.Println(line)
 	}
+	for _, issue := range summary.Issues {
+		fmt.Println("issue: " + issue)
+	}
 	fmt.Printf("listed=%d selected=%d targets=%d planned=%d existing=%d uploaded=%d failed=%d dry_run=%v\n",
 		summary.Listed, summary.Selected, summary.Targets, summary.Planned,
 		summary.Existing, summary.Uploaded, summary.Failed, summary.DryRun)

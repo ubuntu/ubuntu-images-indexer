@@ -473,36 +473,11 @@ func splitArchExtension(name string) (stem, arch, ext string, ok bool) {
 }
 
 func parseArchExtension(s string) (arch, ext string, ok bool) {
-	for _, base := range baseArchitectures {
-		rest, found := strings.CutPrefix(s, base)
-		if !found {
-			continue
-		}
-		if variant, hasVariant := strings.CutPrefix(rest, "+"); hasVariant {
-			j := 0
-			for j < len(variant) && isArchVariantChar(variant[j]) {
-				j++
-			}
-			if j == 0 {
-				continue
-			}
-			base += "+" + variant[:j]
-			rest = variant[j:]
-		}
-		if rest != "" && !strings.HasPrefix(rest, ".") {
-			continue
-		}
-		return base, rest, true
+	arch, rest, ok := images.CutArchitecture(s)
+	if !ok || (rest != "" && !strings.HasPrefix(rest, ".")) {
+		return "", "", false
 	}
-	return "", "", false
-}
-
-func isArchVariantChar(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'
-}
-
-var baseArchitectures = []string{
-	"amd64", "arm64", "armhf", "i386", "ppc64el", "riscv64", "s390x",
+	return arch, rest, true
 }
 
 // primaryExtensions lists the image extensions a companion file can follow.

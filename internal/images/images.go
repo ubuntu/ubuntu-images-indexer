@@ -292,37 +292,55 @@ func validArtifactVersion(s string) bool {
 	return true
 }
 
-// validArchitecture reports whether s is one of the architecture identifiers
-// Ubuntu builds and publishes images for, optionally followed by a +variant
-// suffix as used by some cdimage builds (arm64+largemem, riscv64+unmatched).
-// i386 is included because older releases still carry 32-bit images, even
-// though it is now only a partial port.
-func validArchitecture(s string) bool {
-	base, variant, hasVariant := strings.Cut(s, "+")
-	if !validBaseArchitecture(base) {
-		return false
-	}
-	if !hasVariant {
-		return true
-	}
-	if variant == "" {
-		return false
-	}
-	for i := 0; i < len(variant); i++ {
-		c := variant[i]
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
-			return false
-		}
-	}
-	return true
+// baseArchitectures lists the base architecture identifiers Ubuntu builds and
+// publishes images for. It is the single source of truth for canonical object
+// parsing and for the legacy cdimage filename translator.
+var baseArchitectures = []string{
+	"amd64", "amd64v3", "arm64", "armhf", "i386", "powerpc", "ppc64el", "riscv64", "s390x",
 }
 
-func validBaseArchitecture(s string) bool {
-	switch s {
-	case "amd64", "arm64", "armhf", "i386", "ppc64el", "riscv64", "s390x":
-		return true
+// CutArchitecture cuts a known base architecture, optionally followed by a
+// +variant suffix, from the start of s. It returns the matched architecture
+// (including the variant) and the rest of s. When several identifiers share a
+// prefix, the longest match wins, so amd64v3 is not read as amd64 followed by
+// a suffix.
+func CutArchitecture(s string) (arch, rest string, ok bool) {
+	for _, base := range baseArchitectures {
+		after, found := strings.CutPrefix(s, base)
+		if !found {
+			continue
+		}
+		candidate := base
+		if variant, hasVariant := strings.CutPrefix(after, "+"); hasVariant {
+			i := 0
+			for i < len(variant) && isArchVariantChar(variant[i]) {
+				i++
+			}
+			if i == 0 {
+				continue
+			}
+			candidate += "+" + variant[:i]
+			after = variant[i:]
+		}
+		if !ok || len(candidate) > len(arch) {
+			arch, rest, ok = candidate, after, true
+		}
 	}
-	return false
+	return arch, rest, ok
+}
+
+func isArchVariantChar(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'
+}
+
+// validArchitecture reports whether s is exactly one of the architecture
+// identifiers Ubuntu builds and publishes images for, optionally followed by a
+// +variant suffix as used by some cdimage builds (arm64+largemem,
+// riscv64+unmatched). i386 is included because older releases still carry
+// 32-bit images, even though it is now only a partial port.
+func validArchitecture(s string) bool {
+	_, rest, ok := CutArchitecture(s)
+	return ok && rest == ""
 }
 
 // Series returns the object's series, reporting false for an object whose

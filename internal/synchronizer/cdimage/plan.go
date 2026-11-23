@@ -12,14 +12,17 @@ import (
 // must carry the resolved serial for every primary artifact source path;
 // companions and checksum duplicates inherit it. Targets are deduplicated by
 // (container, object), keeping the lexicographically first source so that a
-// version directory wins over its codename sibling.
-func (t *Translator) Plan(files []SourceFile, serials map[string]images.Serial) ([]Target, error) {
+// version directory wins over its codename sibling. Files that cannot be
+// translated are reported as issues and skipped so one bad name does not hide
+// the rest of the plan.
+func (t *Translator) Plan(files []SourceFile, serials map[string]images.Serial) ([]Target, []error) {
 	files = Select(files)
 	slices.SortFunc(files, func(a, b SourceFile) int { return strings.Compare(a.Path, b.Path) })
 
 	sums := make(map[string]string)
 	signatures := make(map[string]string)
 	var targets []Target
+	var issues []error
 
 	for _, file := range files {
 		dir := dirName(file.Path)
@@ -34,11 +37,13 @@ func (t *Translator) Plan(files []SourceFile, serials map[string]images.Serial) 
 
 		c, err := t.candidate(file)
 		if err != nil {
-			return nil, err
+			issues = append(issues, err)
+			continue
 		}
 		serial, err := resolveSerial(file.Path, serials)
 		if err != nil {
-			return nil, err
+			issues = append(issues, err)
+			continue
 		}
 		targets = append(targets, c.target(serial))
 	}
@@ -59,7 +64,7 @@ func (t *Translator) Plan(files []SourceFile, serials map[string]images.Serial) 
 		}
 	}
 	targets = append(targets, checksumTargets...)
-	return dedupe(targets), nil
+	return dedupe(targets), issues
 }
 
 func checksumTarget(artifact Target, source, suffix string) Target {
@@ -115,13 +120,15 @@ func dedupe(targets []Target) []Target {
 // modification times. Files mirroring the same artifact under both a version
 // and a codename directory share an identity; when they also share a build
 // time they get the same serial. Distinct builds of one identity on the same
-// day get increasing build counters in mtime order.
-func (t *Translator) MTimeSerials(files []SourceFile) (map[string]images.Serial, error) {
+// day get increasing build counters in mtime order. Files that cannot be
+// translated are reported as issues and skipped.
+func (t *Translator) MTimeSerials(files []SourceFile) (map[string]images.Serial, []error) {
 	type day struct {
 		date  images.Serial
 		files []SourceFile
 	}
 	groups := make(map[string]map[string]*day)
+	var issues []error
 	for _, file := range Select(files) {
 		if IsChecksum(file.Path) {
 			continue
@@ -131,7 +138,8 @@ func (t *Translator) MTimeSerials(files []SourceFile) (map[string]images.Serial,
 		}
 		c, err := t.candidate(file)
 		if err != nil {
-			return nil, err
+			issues = append(issues, err)
+			continue
 		}
 		date := images.DateSerial(file.MTime)
 		key := c.identity()
@@ -166,5 +174,5 @@ func (t *Translator) MTimeSerials(files []SourceFile) (map[string]images.Serial,
 			}
 		}
 	}
-	return serials, nil
+	return serials, issues
 }

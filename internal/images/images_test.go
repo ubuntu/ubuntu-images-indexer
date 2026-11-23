@@ -265,6 +265,8 @@ func TestParseArchitecture(t *testing.T) {
 		{"ubuntu_desktop_24.04.3_arm64_20240418.iso.sha256", "arm64"},
 		{"ubuntu_desktop_24.04.3_armhf_20240418.iso", "armhf"},
 		{"ubuntu_desktop_24.04.3_i386_20240418.iso", "i386"},
+		{"ubuntu-base_14.04.5_powerpc_20160421.tar.gz", "powerpc"},
+		{"ubuntu_desktop_26.10_amd64v3_20261018.iso", "amd64v3"},
 		{"ubuntu_desktop_24.04.3_ppc64el_20240418.iso.sha256.gpg", "ppc64el"},
 		{"ubuntu_desktop_24.04.3_riscv64_20240418.iso", "riscv64"},
 		{"ubuntu_desktop_24.04.3_s390x_20240418.iso", "s390x"},
@@ -301,6 +303,27 @@ func TestParseArchitecture(t *testing.T) {
 	for _, path := range bad {
 		if got, ok := ParseArchitecture(path); ok {
 			t.Errorf("ParseArchitecture(%q) = %q, true; want false", path, got)
+		}
+	}
+}
+
+func TestCutArchitecture(t *testing.T) {
+	cases := []struct {
+		in, arch, rest string
+		ok             bool
+	}{
+		{"amd64.iso", "amd64", ".iso", true},
+		{"amd64v3.iso", "amd64v3", ".iso", true},
+		{"powerpc.manifest", "powerpc", ".manifest", true},
+		{"arm64+largemem.tar.gz", "arm64+largemem", ".tar.gz", true},
+		{"amd64foo.iso", "amd64", "foo.iso", true},
+		{"notanarch.iso", "", "", false},
+		{"amd64+.iso", "", "", false},
+	}
+	for _, tc := range cases {
+		arch, rest, ok := CutArchitecture(tc.in)
+		if arch != tc.arch || rest != tc.rest || ok != tc.ok {
+			t.Errorf("CutArchitecture(%q) = %q, %q, %v; want %q, %q, %v", tc.in, arch, rest, ok, tc.arch, tc.rest, tc.ok)
 		}
 	}
 }
