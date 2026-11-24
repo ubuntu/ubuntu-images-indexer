@@ -215,6 +215,70 @@ func TestPlanChecksums(t *testing.T) {
 	}
 }
 
+func TestPlanReplacementCompanions(t *testing.T) {
+	tr := NewTranslator(testCatalog(t))
+	at := time.Date(2026, 4, 23, 12, 0, 0, 0, time.UTC)
+	iso := "ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso"
+	manifest := "ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.manifest"
+	list := "ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.list"
+	img := "ubuntu/releases/24.04/release/ubuntu-24.04.5-preinstalled-desktop-arm64+raspi.img.xz"
+	imgManifest := "ubuntu/releases/24.04/release/ubuntu-24.04.5-preinstalled-desktop-arm64+raspi.manifest"
+	core := "ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz"
+	coreManifest := "ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.manifest"
+	files := []SourceFile{
+		source(iso, at),
+		source(manifest, at),
+		// The list is published after the image and would get its own mtime
+		// serial if it were not recognised as a companion.
+		source(list, at.Add(24*time.Hour)),
+		source(img, at),
+		source(imgManifest, at),
+		source(core, at),
+		source(coreManifest, at),
+	}
+	isoSerial := serial(t, "20260423.1")
+	imgSerial := serial(t, "20260423")
+	coreSerial := serial(t, "20261015.1")
+	targets, issues := tr.Plan(files, map[string]images.Serial{
+		iso:  isoSerial,
+		img:  imgSerial,
+		core: coreSerial,
+	})
+	if len(issues) > 0 {
+		t.Fatalf("Plan: %v", issues)
+	}
+	bySource := make(map[string]Target)
+	for _, target := range targets {
+		bySource[target.Source] = target
+	}
+	cases := []struct {
+		source string
+		object string
+		serial images.Serial
+	}{
+		{manifest, "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.manifest", isoSerial},
+		{list, "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.list", isoSerial},
+		{imgManifest, "24.04.5/ubuntu/ubuntu_preinstalled-desktop_24.04.5_arm64+raspi_20260423.manifest", imgSerial},
+		{coreManifest, "24.04/ubuntu-core/ubuntu-core_24_amd64_20261015-1.manifest", coreSerial},
+	}
+	for _, tc := range cases {
+		target, ok := bySource[tc.source]
+		if !ok {
+			t.Errorf("%s: not planned", tc.source)
+			continue
+		}
+		if target.Kind != KindCompanion {
+			t.Errorf("%s: kind = %v; want companion", tc.source, target.Kind)
+		}
+		if target.Object != tc.object {
+			t.Errorf("%s: object = %q; want %q", tc.source, target.Object, tc.object)
+		}
+		if target.Serial != tc.serial {
+			t.Errorf("%s: serial = %v; want %v", tc.source, target.Serial, tc.serial)
+		}
+	}
+}
+
 func TestPlanNetbootChecksums(t *testing.T) {
 	tr := NewTranslator(testCatalog(t))
 	at := time.Date(2026, 4, 23, 12, 0, 0, 0, time.UTC)
@@ -246,6 +310,7 @@ func TestMTimeSerials(t *testing.T) {
 	late := time.Date(2026, 10, 15, 11, 0, 0, 0, time.UTC)
 	files := []SourceFile{
 		source("ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz.manifest", late),
+		source("ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.manifest", late),
 		source("ubuntu-core/24/stable/20261015.2/ubuntu-core-24-amd64.img.xz", late),
 		source("ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz", early),
 	}
@@ -261,6 +326,9 @@ func TestMTimeSerials(t *testing.T) {
 	}
 	if _, ok := serials["ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz.manifest"]; ok {
 		t.Error("companion was assigned its own mtime serial")
+	}
+	if _, ok := serials["ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.manifest"]; ok {
+		t.Error("replacement companion was assigned its own mtime serial")
 	}
 }
 

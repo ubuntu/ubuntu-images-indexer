@@ -436,7 +436,7 @@ func (s *Syncer) prepare(files []SourceFile, catalog *images.Catalog) (prepared,
 		if _, ok := units[file.Path]; ok {
 			continue
 		}
-		if base, companion := companionBasePath(file.Path); companion {
+		if base, companion := translator.companionBase(file.Path); companion {
 			if u, ok := units[base]; ok {
 				u.companions = append(u.companions, file)
 				continue

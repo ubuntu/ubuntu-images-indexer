@@ -14,6 +14,7 @@ import (
 // translated are reported as issues and skipped so one bad name does not hide
 // the rest of the plan.
 func (t *Translator) Plan(files []SourceFile, serials map[string]images.Serial) ([]Target, []error) {
+	t.ensureCompanions(files)
 	files = Select(files)
 	slices.SortFunc(files, func(a, b SourceFile) int { return strings.Compare(a.Path, b.Path) })
 
@@ -38,7 +39,7 @@ func (t *Translator) Plan(files []SourceFile, serials map[string]images.Serial) 
 			issues = append(issues, err)
 			continue
 		}
-		serial, err := resolveSerial(file.Path, serials)
+		serial, err := t.resolveSerial(file.Path, serials)
 		if err != nil {
 			issues = append(issues, err)
 			continue
@@ -79,11 +80,11 @@ func checksumTarget(artifact Target, source, suffix string) Target {
 
 // resolveSerial returns the serial for file, following a companion file to the
 // artifact it accompanies when necessary.
-func resolveSerial(path string, serials map[string]images.Serial) (images.Serial, error) {
+func (t *Translator) resolveSerial(path string, serials map[string]images.Serial) (images.Serial, error) {
 	if serial, ok := serials[path]; ok && !serial.IsZero() {
 		return serial, nil
 	}
-	if base, ok := companionBasePath(path); ok {
+	if base, ok := t.companionBase(path); ok {
 		if serial, ok := serials[base]; ok && !serial.IsZero() {
 			return serial, nil
 		}
@@ -96,6 +97,7 @@ func resolveSerial(path string, serials map[string]images.Serial) (images.Serial
 // increasing build counters in mtime order. Files that cannot be translated
 // are reported as issues and skipped.
 func (t *Translator) MTimeSerials(files []SourceFile) (map[string]images.Serial, []error) {
+	t.ensureCompanions(files)
 	type day struct {
 		date  images.Serial
 		files []SourceFile
@@ -106,7 +108,7 @@ func (t *Translator) MTimeSerials(files []SourceFile) (map[string]images.Serial,
 		if IsChecksum(file.Path) {
 			continue
 		}
-		if _, companion := companionBasePath(file.Path); companion {
+		if t.isCompanion(file.Path) {
 			continue
 		}
 		c, err := t.candidate(file)

@@ -235,16 +235,27 @@ source `SHA256SUMS` is parsed only for validation; it is never split or rewritte
 
 ### Companion files
 
-Regular files in the release directory (`.manifest`, `.list`, `.zsync`,
-`.torrent`, etc.) are ordinary artifacts. They reuse the serial of the artifact
-they accompany. Their canonical name is the canonical artifact name plus the
-original extension.
+Regular files in the release directory accompany a primary image and reuse its
+serial. The source tree uses two naming styles:
 
-Example:
+- appended: the companion name ends with the primary extension, as in
+  `ubuntu-24.04.5-desktop-amd64.iso.zsync` and
+  `ubuntu-24.04.5-preinstalled-server-arm64.img.xz.zsync`;
+- replacement: the companion extension replaces the primary one, as in
+  `ubuntu-24.04.5-desktop-amd64.manifest`,
+  `ubuntu-24.04.5-desktop-amd64.list` and
+  `ubuntu-core-24-amd64.model-assertion`. These are matched to the primary image
+  with the same stem in the same directory.
+
+Their canonical name keeps the original companion extension and the serial of
+the artifact they accompany. Examples:
 
 ```text
-ubuntu-24.04.5-desktop-amd64.iso.manifest
-→ ubuntu_desktop_24.04.5_amd64_<serial>.iso.manifest
+ubuntu-24.04.5-desktop-amd64.iso.zsync
+→ ubuntu_desktop_24.04.5_amd64_<serial>.iso.zsync
+
+ubuntu-24.04.5-desktop-amd64.manifest
+→ ubuntu_desktop_24.04.5_amd64_<serial>.manifest
 ```
 
 ## Serial rules

@@ -59,9 +59,10 @@ type Target struct {
 // source inventory can also teach it codenames, which matters on a first sync
 // when the store is still empty.
 type Translator struct {
-	catalog   *images.Catalog
-	codenames map[images.Series]string
-	series    map[string]images.Series
+	catalog    *images.Catalog
+	codenames  map[images.Series]string
+	series     map[string]images.Series
+	companions map[string]string // companion source path -> primary source path
 }
 
 // NewTranslator returns a translator that resolves codenames through catalog.
@@ -76,11 +77,12 @@ func NewTranslator(catalog *images.Catalog) *Translator {
 	}
 }
 
-// Learn records the series a source codename directory belongs to, inferred
-// from the artifact versions it contains. It lets a sync against an empty
-// store translate version-keyed source directories and ubuntu-core by major
-// version.
+// Learn records which files are companions of which primary artifact, and the
+// series a source codename directory belongs to, inferred from the artifact
+// versions it contains. It lets a sync against an empty store translate
+// version-keyed source directories and ubuntu-core by major version.
 func (t *Translator) Learn(files []SourceFile) {
+	t.companions = companionBases(files)
 	for _, file := range Select(files) {
 		if IsChecksum(file.Path) {
 			continue
@@ -105,6 +107,32 @@ func (t *Translator) Learn(files []SourceFile) {
 		}
 		t.series[sp.dir] = series
 	}
+}
+
+// ensureCompanions builds the companion mapping from files when the translator
+// has not learned it yet. Plan and MTimeSerials are also called directly by
+// tests, without Learn.
+func (t *Translator) ensureCompanions(files []SourceFile) {
+	if t.companions == nil {
+		t.companions = companionBases(files)
+	}
+}
+
+// companionBase returns the primary source path a companion accompanies. It
+// prefers the inventory-derived mapping, which also resolves companion names
+// that replace the primary extension (.manifest next to .iso), and falls back
+// to the naming convention for callers that translate a single file.
+func (t *Translator) companionBase(path string) (string, bool) {
+	if base, ok := t.companions[path]; ok {
+		return base, true
+	}
+	return companionBasePath(path)
+}
+
+// isCompanion reports whether path accompanies another source artifact.
+func (t *Translator) isCompanion(path string) bool {
+	_, ok := t.companionBase(path)
+	return ok
 }
 
 // Translate maps one source file to its canonical target. The serial comes
@@ -241,8 +269,9 @@ func (t *Translator) releaseCandidate(file SourceFile, sp sourcePath, parsed leg
 		Kind:         KindArtifact,
 		primary:      true,
 	}
-	if _, companion := companionBasePath(file.Path); companion {
+	if t.isCompanion(file.Path) {
 		c.Kind = KindCompanion
+		c.primary = false
 	}
 	return c, nil
 }
@@ -272,8 +301,9 @@ func (t *Translator) coreCandidate(file SourceFile, sp sourcePath, parsed legacy
 		Kind:         KindArtifact,
 		primary:      true,
 	}
-	if _, companion := companionBasePath(file.Path); companion {
+	if t.isCompanion(file.Path) {
 		c.Kind = KindCompanion
+		c.primary = false
 	}
 	return c, nil
 }
@@ -488,8 +518,88 @@ var primaryExtensions = []string{
 	".iso", ".img", ".wsl", ".tar", ".vhd", ".ova", ".raw", ".zip",
 }
 
-// companionBasePath returns the source path of the primary artifact a
-// companion file accompanies, such as the .iso before a .iso.manifest.
+// replacementCompanionExtensions lists companion suffixes that replace the
+// primary artifact's extension instead of following it, as in
+// ubuntu-24.04.5-desktop-amd64.manifest next to the .iso of the same name.
+var replacementCompanionExtensions = []string{
+	".manifest", ".list", ".metalink", ".jigdo", ".template", ".model-assertion",
+}
+
+func isPrimaryExtension(ext string) bool {
+	for _, primary := range primaryExtensions {
+		if ext == primary {
+			return true
+		}
+	}
+	return false
+}
+
+func isReplacementCompanion(ext string) bool {
+	for _, companion := range replacementCompanionExtensions {
+		if ext == companion {
+			return true
+		}
+	}
+	return false
+}
+
+type companionKey struct {
+	dir  string
+	stem string
+}
+
+// companionBases maps every companion source path to the primary artifact it
+// accompanies. Append-style companions (.iso.zsync, .iso.torrent) name their
+// primary directly; replacements (.manifest, .list, .model-assertion) are
+// matched to the primary image with the same stem in the same directory, which
+// is the only way to resolve them from the inventory.
+func companionBases(files []SourceFile) map[string]string {
+	selected := Select(files)
+
+	primaries := make(map[companionKey]map[string]SourceFile)
+	for _, file := range selected {
+		if IsChecksum(file.Path) {
+			continue
+		}
+		stem, _, ext, ok := splitArchExtension(baseName(file.Path))
+		if !ok || !isPrimaryExtension(ext) {
+			continue
+		}
+		key := companionKey{dir: dirName(file.Path), stem: stem}
+		if primaries[key] == nil {
+			primaries[key] = make(map[string]SourceFile)
+		}
+		primaries[key][ext] = file
+	}
+
+	bases := make(map[string]string)
+	for _, file := range selected {
+		if IsChecksum(file.Path) {
+			continue
+		}
+		if base, ok := companionBasePath(file.Path); ok {
+			bases[file.Path] = base
+			continue
+		}
+		stem, _, ext, ok := splitArchExtension(baseName(file.Path))
+		if !ok || !isReplacementCompanion(ext) {
+			continue
+		}
+		byExtension := primaries[companionKey{dir: dirName(file.Path), stem: stem}]
+		for _, primary := range primaryExtensions {
+			if candidate, ok := byExtension[primary]; ok {
+				bases[file.Path] = candidate.Path
+				break
+			}
+		}
+	}
+	return bases
+}
+
+// companionBasePath returns the source path of the primary artifact an
+// append-style companion file follows, such as the .iso before a .iso.zsync.
+// Companions that replace the extension are resolved from the inventory by
+// companionBases.
 func companionBasePath(path string) (string, bool) {
 	name := baseName(path)
 	_, _, ext, ok := splitArchExtension(name)
