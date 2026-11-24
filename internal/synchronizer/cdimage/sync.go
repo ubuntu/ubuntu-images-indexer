@@ -112,9 +112,17 @@ type Result struct {
 	Object    string `json:"object"`
 	Source    string `json:"source"`
 	Kind      string `json:"kind"`
-	Status    string `json:"status"` // planned, existing, uploaded, failed
+	Status    string `json:"status"` // planned, existing, uploaded, failed, aborted
 	Error     string `json:"error,omitempty"`
 }
+
+// Result statuses.
+const (
+	statusExisting = "existing"
+	statusUploaded = "uploaded"
+	statusFailed   = "failed"
+	statusAborted  = "aborted"
+)
 
 // Summary reports what one sync run did.
 type Summary struct {
@@ -125,6 +133,7 @@ type Summary struct {
 	Existing int      `json:"existing"`
 	Uploaded int      `json:"uploaded"`
 	Failed   int      `json:"failed"`
+	Aborted  int      `json:"aborted"`
 	DryRun   bool     `json:"dry_run"`
 	Error    string   `json:"error,omitempty"`
 	Issues   []string `json:"issues,omitempty"`
@@ -255,17 +264,24 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 	summary.Results = results
 	for _, result := range results {
 		switch result.Status {
-		case "existing":
+		case statusExisting:
 			summary.Existing++
-		case "uploaded":
+		case statusUploaded:
 			summary.Uploaded++
-		case "failed":
+		case statusFailed:
 			summary.Failed++
+		case statusAborted:
+			summary.Aborted++
 		}
 	}
-	s.logger().Info("cdimage upload pass complete", "existing", summary.Existing, "uploaded", summary.Uploaded, "failed", summary.Failed)
-	if summary.Failed > 0 {
-		return summary, fmt.Errorf("%d target(s) failed", summary.Failed)
+	s.logger().Info("cdimage upload pass complete",
+		"existing", summary.Existing,
+		"uploaded", summary.Uploaded,
+		"failed", summary.Failed,
+		"aborted", summary.Aborted,
+	)
+	if summary.Failed > 0 || summary.Aborted > 0 {
+		return summary, fmt.Errorf("%d target(s) failed, %d aborted", summary.Failed, summary.Aborted)
 	}
 
 	if s.Config.Verify {
@@ -490,6 +506,47 @@ func (s *Syncer) readISOSerial(ctx context.Context, file SourceFile, local strin
 	return serial, nil
 }
 
+// aborted reports whether err was caused by the run's context being cancelled.
+func aborted(ctx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	return ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// resultStatus keeps cancellation errors out of the failed category.
+func resultStatus(ctx context.Context, status string, err error) string {
+	if aborted(ctx, err) {
+		return statusAborted
+	}
+	return status
+}
+
+// abortedISOUnitResults reports a unit that was not processed because the run
+// was cancelled. Its canonical targets are unknown until the ISO serial is
+// read, so the results only carry the source paths.
+func abortedISOUnitResults(unit isoUnit, err error) []Result {
+	reason := ""
+	if err != nil {
+		reason = err.Error()
+	}
+	results := []Result{{
+		Source: unit.primary.Path,
+		Kind:   KindArtifact.String(),
+		Status: statusAborted,
+		Error:  reason,
+	}}
+	for _, file := range unit.companions {
+		results = append(results, Result{
+			Source: file.Path,
+			Kind:   KindCompanion.String(),
+			Status: statusAborted,
+			Error:  reason,
+		})
+	}
+	return results
+}
+
 // execute applies the add-only gate, downloads missing bytes and uploads them.
 func (s *Syncer) execute(ctx context.Context, p prepared) []Result {
 	results := make([]Result, len(p.targets))
@@ -500,11 +557,17 @@ func (s *Syncer) execute(ctx context.Context, p prepared) []Result {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			sem <- struct{}{}
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				results[i] = resultFor(target, statusAborted, ctx.Err())
+				return
+			}
 			defer func() { <-sem }()
 			status, err := s.apply(ctx, p, target)
+			status = resultStatus(ctx, status, err)
 			results[i] = resultFor(target, status, err)
-			if err != nil {
+			if status == statusFailed {
 				s.logger().Warn("target failed",
 					"container", target.Container,
 					"object", target.Object,
@@ -537,7 +600,14 @@ func (s *Syncer) executeISOs(ctx context.Context, p prepared) ([]Result, []Targe
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			sem <- struct{}{}
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				mu.Lock()
+				results = append(results, abortedISOUnitResults(unit, ctx.Err())...)
+				mu.Unlock()
+				return
+			}
 			defer func() { <-sem }()
 			unitResults, unitTargets, unitIssues := s.applyISOUnit(ctx, p, unit)
 			mu.Lock()
@@ -552,14 +622,23 @@ func (s *Syncer) executeISOs(ctx context.Context, p prepared) ([]Result, []Targe
 }
 
 func (s *Syncer) applyISOUnit(ctx context.Context, p prepared, unit isoUnit) ([]Result, []Target, []error) {
+	if ctx.Err() != nil {
+		return abortedISOUnitResults(unit, ctx.Err()), nil, nil
+	}
 	s.logger().Info("downloading ISO for serial and upload", "path", unit.primary.Path, "size", unit.primary.Size)
 	local, err := s.download(ctx, unit.primary.Path)
 	if err != nil {
+		if aborted(ctx, err) {
+			return abortedISOUnitResults(unit, err), nil, nil
+		}
 		return nil, nil, []error{fmt.Errorf("%s: %w", unit.primary.Path, err)}
 	}
 	serial, err := s.readISOSerial(ctx, unit.primary, local)
 	if err != nil {
 		s.release(unit.primary.Path)
+		if aborted(ctx, err) {
+			return abortedISOUnitResults(unit, err), nil, nil
+		}
 		return nil, nil, []error{err}
 	}
 	primary, err := p.translator.Translate(unit.primary, SourceMeta{Serial: serial})
@@ -572,9 +651,10 @@ func (s *Syncer) applyISOUnit(ctx context.Context, p prepared, unit isoUnit) ([]
 	var targets []Target
 	var issues []error
 	record := func(target Target, status string, err error) {
+		status = resultStatus(ctx, status, err)
 		targets = append(targets, target)
 		results = append(results, resultFor(target, status, err))
-		if err != nil {
+		if status == statusFailed {
 			s.logger().Warn("target failed",
 				"container", target.Container,
 				"object", target.Object,

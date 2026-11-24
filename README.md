@@ -102,8 +102,9 @@ Useful flags:
 - `-limit` and `-filter` narrow a debugging run.
 
 Exit status is `0` when every target already existed or was uploaded and
-verified, `1` when one or more targets failed, and `2` for configuration or usage
-errors.
+verified, `1` when one or more targets failed or the run was interrupted, and
+`2` for configuration or usage errors. Targets left unprocessed by an
+interruption are reported as `aborted`, not `failed`.
 
 ## rsync listener
 

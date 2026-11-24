@@ -103,6 +103,22 @@ func (d dirStorage) URL(container, object string) string {
 	return "https://store/" + container + "/" + object
 }
 
+// cancelingStorage cancels the run when the add-only gate is first reached, so
+// tests can observe how an interrupted upload pass is reported.
+type cancelingStorage struct {
+	dirStorage
+	cancel    context.CancelFunc
+	remaining atomic.Int64
+}
+
+func (s *cancelingStorage) Stat(ctx context.Context, container, object string) (storage.Object, bool, error) {
+	if s.remaining.Add(-1) <= 0 {
+		s.cancel()
+		return storage.Object{}, false, context.Canceled
+	}
+	return s.dirStorage.Stat(ctx, container, object)
+}
+
 type testSource struct {
 	content string
 	mtime   time.Time
@@ -373,6 +389,46 @@ func TestSyncEndToEnd(t *testing.T) {
 	}
 	if string(drySwift) != string(swiftBefore) {
 		t.Error("dry-run invoked swift upload")
+	}
+}
+
+// TestSyncCancellationReportsAborted checks that an interrupted upload pass
+// reports unprocessed targets as aborted rather than failed.
+func TestSyncCancellationReportsAborted(t *testing.T) {
+	env := newTestEnv(t)
+	at := time.Date(2026, 4, 23, 10, 0, 0, 0, time.UTC)
+	netboot := "netboot tarball"
+	env.add("ubuntu/releases/24.04/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz", netboot, at)
+	env.add("ubuntu/releases/24.04/release/SHA256SUMS", sumsFor(map[string]string{
+		"ubuntu-24.04.5-netboot-arm64+largemem.tar.gz": netboot,
+	}), at)
+	env.add("ubuntu/releases/24.04/release/SHA256SUMS.gpg", "signed sums", at)
+	if err := os.WriteFile(env.listingPath, []byte(env.listing()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := &cancelingStorage{dirStorage: env.store, cancel: cancel}
+	st.remaining.Store(1)
+	syncer := New(env.config(false), st, index.New())
+	syncer.Config.Concurrency = 1
+	syncer.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	summary, err := syncer.Run(ctx)
+	if err == nil {
+		t.Fatal("sync succeeded after cancellation")
+	}
+	if summary.Failed != 0 {
+		t.Errorf("failed = %d; want 0 on cancellation: %+v", summary.Failed, summary.Results)
+	}
+	if summary.Aborted == 0 || summary.Aborted != summary.Targets {
+		t.Errorf("aborted = %d, targets = %d; want every target aborted", summary.Aborted, summary.Targets)
+	}
+	for _, result := range summary.Results {
+		if result.Status != statusAborted {
+			t.Errorf("%s: status = %q; want %q", result.Source, result.Status, statusAborted)
+		}
 	}
 }
 

@@ -102,7 +102,10 @@ func run() int {
 
 func printSummary(summary cdimage.Summary) {
 	for _, result := range summary.Results {
-		line := fmt.Sprintf("%-9s %s -> %s/%s", result.Status, result.Source, result.Container, result.Object)
+		line := fmt.Sprintf("%-9s %s", result.Status, result.Source)
+		if result.Container != "" || result.Object != "" {
+			line += fmt.Sprintf(" -> %s/%s", result.Container, result.Object)
+		}
 		if result.Error != "" {
 			line += ": " + result.Error
 		}
