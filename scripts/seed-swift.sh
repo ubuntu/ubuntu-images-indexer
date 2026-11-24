@@ -51,8 +51,8 @@ paths=(
 
 for basepath in "${paths[@]}"; do
   container="$(echo "$basepath" | cut -d'/' -f1)"
-  swift post "$container"
-  swift post "$container" --read-acl ".r:*"
+  # swift post "$container"
+  # swift post "$container" --read-acl ".r:*"
   for ext in "" ".manifest" ".list" ".sha256" ".sha256.gpg" ".zsync"; do
     path="${basepath}${ext}"
     size=$(( (RANDOM % 4 + 1) * 512 ))

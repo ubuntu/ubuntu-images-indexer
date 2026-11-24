@@ -82,6 +82,9 @@ type StorageConfig struct {
 	Project       string `toml:"project"`
 	ProjectDomain string `toml:"project_domain"`
 	Region        string `toml:"region"`
+	// StorageURL optionally pins the object-store endpoint used by the swift
+	// CLI. When empty the swift client discovers it from the service catalog.
+	StorageURL string `toml:"storage_url"`
 	// PublicURL is the externally reachable base used to build listing links
 	// and redirects. It is required and never taken from the Keystone catalog.
 	PublicURL string `toml:"public_url"`
@@ -100,6 +103,30 @@ func (s StorageConfig) Options() storage.Options {
 		Region:        s.Region,
 		PublicURL:     s.PublicURL,
 	}
+}
+
+// SwiftEnv returns the OS_* environment variables the swift CLI reads for
+// authentication. Optional values are omitted so the client can apply its own
+// defaults; in particular, OS_STORAGE_URL is only set when the endpoint is
+// pinned in the configuration.
+func (s StorageConfig) SwiftEnv() []string {
+	env := []string{
+		"OS_AUTH_URL=" + s.AuthURL,
+		"OS_USERNAME=" + s.User,
+		"OS_PASSWORD=" + s.Password,
+	}
+	for _, opt := range []struct{ name, value string }{
+		{"OS_USER_DOMAIN_NAME", s.UserDomain},
+		{"OS_PROJECT_NAME", s.Project},
+		{"OS_PROJECT_DOMAIN_NAME", s.ProjectDomain},
+		{"OS_REGION_NAME", s.Region},
+		{"OS_STORAGE_URL", s.StorageURL},
+	} {
+		if opt.value != "" {
+			env = append(env, opt.name+"="+opt.value)
+		}
+	}
+	return env
 }
 
 // effectiveAuthVersion returns the identity API version in use: an explicit
@@ -214,6 +241,11 @@ func (c *Config) validate() error {
 	}
 	if u, err := url.Parse(s.PublicURL); err != nil || !u.IsAbs() {
 		return fmt.Errorf("storage.public_url %q must be an absolute URL", s.PublicURL)
+	}
+	if s.StorageURL != "" {
+		if u, err := url.Parse(s.StorageURL); err != nil || !u.IsAbs() {
+			return fmt.Errorf("storage.storage_url %q must be an absolute URL", s.StorageURL)
+		}
 	}
 	for host, layout := range c.Layouts {
 		// The layout names are the vfs layouts, shared with the rsync modules.

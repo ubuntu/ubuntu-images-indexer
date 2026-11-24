@@ -1,0 +1,84 @@
+# ubimi configuration.
+#
+# ubimi keeps an in-memory index of a Swift-compatible object store
+# (RadosGW) and serves autoindex-style listings. Links point directly at the
+# object store; ubimi never proxies object bytes.
+
+listen = ":8081"
+
+[storage]
+# Identity (Keystone) API version: 1, 2 or 3. Leave unset to infer it from
+# auth_url. Versions 2 and 3 authenticate against a project and require
+# `project`; version 1 authenticates with just user/password.
+# auth_version = 3
+
+# Identity endpoint; the version is usually part of the path, e.g. .../v3,
+# .../v2.0 or .../v1.0.
+    # "auth_url": "http://127.0.0.1:8080/auth/v1.0",
+    # "username": "test:tester",
+    # "password": "testing",
+    # "auth_version": "1.0",
+auth_url       = "http://127.0.0.1:8080/auth/v1.0"
+user           = "test:tester"
+password       = "testing"
+
+# Externally reachable base used to build listing links and redirects.
+# This is never taken from the Keystone catalog.
+public_url = "http://images.ubuntu.com.internal:8080/"
+
+[index]
+refresh_interval = "5m"
+
+# Optional rsync daemon listener. Modules named after a known layout expose the
+# canonical images tree through that legacy layout:
+#   cdimage  -> cdimage.ubuntu.com tree
+#   releases -> releases.ubuntu.com tree
+#   images   -> canonical images tree
+# Other module names expose all containers directly. Unlike the HTTP listener,
+# rsync streams object bytes from the object store on demand.
+[rsync]
+listen = ":8873"   # uncomment to enable
+modules = ["cdimage", "releases", "images"]
+
+# Optional per-host tree layouts for the HTTP listener. Each host is served the
+# named layout (cdimage, releases or images), which translates the legacy tree
+# onto the canonical images tree and redirects object requests to the object
+# store. Hosts not listed fall back to the images layout, whose first path
+# segment selects the container (mirroring the Swift URL layout).
+[layouts]
+"cdimage.ubuntu.com"  = "cdimage"
+"releases.ubuntu.com" = "releases"
+ 
+# One-shot cdimage.ubuntu.com importer (cmd/cdimage-sync). It reuses the
+# [storage] credentials above, mirrors only released artifacts, never deletes
+# or updates an existing canonical object, and duplicates each release
+# directory's SHA256SUMS per artifact. The section is ignored by ubimi itself.
+[cdimage_sync]
+rsync_url   = "rsync://cdimage.ubuntu.com/cdimage"
+http_url    = "https://cdimage.ubuntu.com"
+work_dir    = "/var/tmp/cdimage-sync"
+concurrency = 4
+dry_run     = false
+verify      = true
+bsdtar      = "bsdtar"
+swift       = "swift"
+rsync       = "rsync"
+
+# Optional extra include/exclude globs applied on top of the built-in
+# released-only filter. Paths are relative to the cdimage module root.
+include = ["*/releases/*/release/*", "ubuntu-core/*/stable/*/*"]
+exclude = [
+    "*.htaccess",
+    "*.html",
+    "*.ico",
+    "*.publish_info",
+    "*.marked_good",
+    "*/netboot/*",
+    "*MD5SUMS*",
+    "*SHA1SUMS*",
+    "netboot/*",
+]
+
+# Extra arguments appended to every `swift upload` command, for example SLO
+# options for large ISOs.
+# swift_args = []

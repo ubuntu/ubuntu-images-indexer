@@ -78,7 +78,9 @@ go build ./cmd/cdimage-sync
 ```
 
 Configuration lives in the `[cdimage_sync]` section and reuses the `[storage]`
-credentials:
+credentials, which are passed to the `swift` CLI as `OS_*` environment
+variables. Set `storage.storage_url` when the object-store endpoint must be
+pinned instead of discovered from the Keystone catalog:
 
 ```toml
 [cdimage_sync]

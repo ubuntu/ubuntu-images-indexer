@@ -1,9 +1,11 @@
 package cdimage
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -538,24 +540,39 @@ func TestSyncMultipleSerials(t *testing.T) {
 }
 
 type recordRunner struct {
-	name string
-	args []string
+	name   string
+	env    []string
+	args   []string
+	output []byte
+	err    error
 }
 
 func (r *recordRunner) Output(context.Context, string, ...string) ([]byte, error) {
 	return nil, nil
 }
 
-func (r *recordRunner) Run(_ context.Context, name string, args ...string) error {
+func (r *recordRunner) Run(_ context.Context, name string, env []string, args ...string) ([]byte, error) {
 	r.name = name
+	r.env = append([]string(nil), env...)
 	r.args = append([]string(nil), args...)
-	return nil
+	return r.output, r.err
 }
 
 func TestUploadCommand(t *testing.T) {
-	runner := &recordRunner{}
-	s := New(Config{SwiftArgs: []string{"--segment-size", "1073741824"}}, nil, nil)
+	runner := &recordRunner{output: []byte("swift upload output")}
+	var logs bytes.Buffer
+	swiftEnv := []string{
+		"OS_AUTH_URL=https://keystone.example.com/v3",
+		"OS_USERNAME=ubimi",
+		"OS_PASSWORD=secret",
+		"OS_PROJECT_NAME=images",
+	}
+	s := New(Config{
+		SwiftArgs: []string{"--segment-size", "1073741824"},
+		SwiftEnv:  swiftEnv,
+	}, nil, nil)
 	s.Runner = runner
+	s.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	target := Target{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso"}
 	if err := s.upload(context.Background(), target, "/tmp/image.iso"); err != nil {
 		t.Fatalf("upload: %v", err)
@@ -563,6 +580,30 @@ func TestUploadCommand(t *testing.T) {
 	want := []string{"upload", "noble", "/tmp/image.iso", "--object-name", target.Object, "--segment-size", "1073741824"}
 	if runner.name != "swift" || !slices.Equal(runner.args, want) {
 		t.Errorf("upload command = %s %v; want swift %v", runner.name, runner.args, want)
+	}
+	if !slices.Equal(runner.env, swiftEnv) {
+		t.Errorf("upload environment = %v; want %v", runner.env, swiftEnv)
+	}
+	if !strings.Contains(logs.String(), "swift upload output") {
+		t.Errorf("logs = %q; want the swift output", logs.String())
+	}
+}
+
+func TestUploadLogsOutputOnFailure(t *testing.T) {
+	runner := &recordRunner{
+		output: []byte("failed to upload object"),
+		err:    errors.New("exit status 1"),
+	}
+	var logs bytes.Buffer
+	s := New(Config{}, nil, nil)
+	s.Runner = runner
+	s.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	target := Target{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso"}
+	if err := s.upload(context.Background(), target, "/tmp/image.iso"); err == nil {
+		t.Fatal("upload succeeded, want error")
+	}
+	if !strings.Contains(logs.String(), "failed to upload object") {
+		t.Errorf("logs = %q; want the swift output", logs.String())
 	}
 }
 

@@ -62,6 +62,7 @@ func run() int {
 		Include:     cfg.CDImageSync.Include,
 		Exclude:     cfg.CDImageSync.Exclude,
 		SwiftArgs:   cfg.CDImageSync.SwiftArgs,
+		SwiftEnv:    cfg.Storage.SwiftEnv(),
 		Limit:       *limit,
 		Filter:      *filter,
 	}

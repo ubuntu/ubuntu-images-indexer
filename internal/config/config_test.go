@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -77,6 +78,58 @@ swift_args = ["--segment-size", "1073741824"]
 	}
 }
 
+func TestStorageSwiftEnv(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  StorageConfig
+		want []string
+	}{
+		{
+			name: "auth v1 omits empty options",
+			cfg: StorageConfig{
+				AuthURL:  "http://127.0.0.1:8080/auth/v1.0",
+				User:     "test:tester",
+				Password: "testing",
+			},
+			want: []string{
+				"OS_AUTH_URL=http://127.0.0.1:8080/auth/v1.0",
+				"OS_USERNAME=test:tester",
+				"OS_PASSWORD=testing",
+			},
+		},
+		{
+			name: "auth v3 maps every option",
+			cfg: StorageConfig{
+				AuthURL:       "https://keystone.example.com/v3",
+				User:          "ubimi",
+				Password:      "secret",
+				UserDomain:    "Default",
+				Project:       "images",
+				ProjectDomain: "Default",
+				Region:        "RegionOne",
+				StorageURL:    "https://radosgw.example.com/swift/v1/AUTH_account",
+			},
+			want: []string{
+				"OS_AUTH_URL=https://keystone.example.com/v3",
+				"OS_USERNAME=ubimi",
+				"OS_PASSWORD=secret",
+				"OS_USER_DOMAIN_NAME=Default",
+				"OS_PROJECT_NAME=images",
+				"OS_PROJECT_DOMAIN_NAME=Default",
+				"OS_REGION_NAME=RegionOne",
+				"OS_STORAGE_URL=https://radosgw.example.com/swift/v1/AUTH_account",
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.cfg.SwiftEnv(); !slices.Equal(got, tc.want) {
+				t.Errorf("SwiftEnv() = %v; want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoadLayouts(t *testing.T) {
 	cfg, err := Load(write(t, minimal+`
 [layouts]
@@ -110,6 +163,15 @@ user = "u"
 password = "p"
 project = "pr"
 public_url = "images.example.com"
+`,
+		"relative storage_url": `
+[storage]
+auth_url = "https://k/v3"
+user = "u"
+password = "p"
+project = "pr"
+public_url = "https://images.example.com"
+storage_url = "radosgw.example.com/swift/v1/AUTH_account"
 `,
 		"unknown layout": minimal + `
 [layouts]

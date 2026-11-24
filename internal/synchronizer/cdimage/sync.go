@@ -41,6 +41,9 @@ type Config struct {
 	Include     []string
 	Exclude     []string
 	SwiftArgs   []string
+	// SwiftEnv is passed to the swift CLI, typically the OS_* authentication
+	// variables from the storage configuration.
+	SwiftEnv []string
 	// Limit and Filter are debugging aids: Limit caps the number of selected
 	// source files, Filter keeps only paths containing the substring.
 	Limit  int
@@ -77,8 +80,10 @@ type Runner interface {
 	// Output returns the command's standard output and includes stderr in the
 	// error when the command fails.
 	Output(ctx context.Context, name string, args ...string) ([]byte, error)
-	// Run executes the command and returns an error including its output.
-	Run(ctx context.Context, name string, args ...string) error
+	// Run executes the command with env appended to the inherited environment
+	// and returns its combined standard output and standard error. A failure
+	// also includes that output in the error.
+	Run(ctx context.Context, name string, env []string, args ...string) ([]byte, error)
 }
 
 // ExecRunner runs commands from PATH.
@@ -97,13 +102,16 @@ func (ExecRunner) Output(ctx context.Context, name string, args ...string) ([]by
 }
 
 // Run implements Runner.
-func (ExecRunner) Run(ctx context.Context, name string, args ...string) error {
+func (ExecRunner) Run(ctx context.Context, name string, env []string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		return out, fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
-	return nil
+	return out, nil
 }
 
 // Result is the outcome of one planned target.
@@ -805,7 +813,13 @@ func (s *Syncer) upload(ctx context.Context, target Target, local string) error 
 	args = append(args, s.Config.SwiftArgs...)
 	s.logger().Info("uploading object", "container", target.Container, "object", target.Object, "source", target.Source)
 	start := time.Now()
-	if err := s.Runner.Run(ctx, s.Config.Swift, args...); err != nil {
+	out, err := s.Runner.Run(ctx, s.Config.Swift, s.Config.SwiftEnv, args...)
+	s.logger().Info("swift command output",
+		"container", target.Container,
+		"object", target.Object,
+		"output", strings.TrimSpace(string(out)),
+	)
+	if err != nil {
 		return fmt.Errorf("upload %s/%s: %w", target.Container, target.Object, err)
 	}
 	s.logger().Info("uploaded object",
