@@ -403,6 +403,131 @@ func TestSyncEndToEnd(t *testing.T) {
 	}
 }
 
+// TestSyncSkipsCompanionsWhenISOFails checks that a failed ISO upload does not
+// leave its companions behind.
+func TestSyncSkipsCompanionsWhenISOFails(t *testing.T) {
+	env := newTestEnv(t)
+	at := time.Date(2026, 4, 23, 10, 0, 0, 0, time.UTC)
+	desktop := "desktop image bytes"
+	manifest := "manifest bytes"
+	list := "list bytes"
+	env.add("ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", desktop, at)
+	env.add("ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.manifest", manifest, at)
+	env.add("ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.list", list, at)
+	env.add("ubuntu/releases/24.04/release/SHA256SUMS", sumsFor(map[string]string{
+		"ubuntu-24.04.5-desktop-amd64.iso":      desktop,
+		"ubuntu-24.04.5-desktop-amd64.manifest": manifest,
+		"ubuntu-24.04.5-desktop-amd64.list":     list,
+	}), at)
+	env.add("ubuntu/releases/24.04/release/SHA256SUMS.gpg", "signed sums", at)
+	env.writeScript("swift", fmt.Sprintf(`#!/bin/sh
+set -e
+container="$2"
+file="$3"
+object="$5"
+case "$object" in
+  *.iso) echo "refusing $object" >&2; exit 1 ;;
+esac
+dst=%q/"$container"/"$object"
+mkdir -p "$(dirname "$dst")"
+cp "$file" "$dst"
+`, env.store.root))
+
+	var logs bytes.Buffer
+	if err := os.WriteFile(env.listingPath, []byte(env.listing()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	syncer := New(env.config(false), env.store, index.New())
+	syncer.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	summary, err := syncer.Run(context.Background())
+	if err == nil {
+		t.Fatal("sync succeeded; want the ISO upload failure reported")
+	}
+	if summary.Failed == 0 || summary.Skipped != 4 {
+		t.Errorf("summary = %+v; want the ISO failed and its companions and checksums skipped", summary)
+	}
+	for _, object := range []string{
+		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.manifest",
+		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.list",
+		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.sha256",
+		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.sha256.gpg",
+	} {
+		path := filepath.Join(env.store.root, "noble", filepath.FromSlash(object))
+		if _, err := os.Stat(path); err == nil {
+			t.Errorf("%s was uploaded without its image", object)
+		} else if !os.IsNotExist(err) {
+			t.Errorf("stat %s: %v", object, err)
+		}
+	}
+	if !strings.Contains(logs.String(), "skipping checksum of unavailable image") {
+		t.Errorf("logs = %q; want the skipped checksums logged", logs.String())
+	}
+	if !strings.Contains(logs.String(), "skipping companion of unavailable image") {
+		t.Errorf("logs = %q; want the skipped companions logged", logs.String())
+	}
+	if !strings.Contains(logs.String(), "ubuntu-24.04.5-desktop-amd64.manifest") {
+		t.Errorf("logs = %q; want the skipped companion source", logs.String())
+	}
+}
+
+// TestSyncSkipsCompanionsWhenImageFails checks the same rule for a companion
+// that replaces the extension of a non-ISO image.
+func TestSyncSkipsCompanionsWhenImageFails(t *testing.T) {
+	env := newTestEnv(t)
+	at := time.Date(2026, 10, 15, 10, 0, 0, 0, time.UTC)
+	core := "core image bytes"
+	manifest := "core manifest bytes"
+	env.add("ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz", core, at)
+	env.add("ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.manifest", manifest, at)
+	env.add("ubuntu-core/24/stable/20261015.1/SHA256SUMS", sumsFor(map[string]string{
+		"ubuntu-core-24-amd64.img.xz":   core,
+		"ubuntu-core-24-amd64.manifest": manifest,
+	}), at)
+	env.writeScript("swift", fmt.Sprintf(`#!/bin/sh
+set -e
+container="$2"
+file="$3"
+object="$5"
+case "$object" in
+  *.img.xz) echo "refusing $object" >&2; exit 1 ;;
+esac
+dst=%q/"$container"/"$object"
+mkdir -p "$(dirname "$dst")"
+cp "$file" "$dst"
+`, env.store.root))
+
+	var logs bytes.Buffer
+	if err := os.WriteFile(env.listingPath, []byte(env.listing()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	syncer := New(env.config(false), env.store, index.New())
+	syncer.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	summary, err := syncer.Run(context.Background())
+	if err == nil {
+		t.Fatal("sync succeeded; want the image upload failure reported")
+	}
+	if summary.Failed == 0 || summary.Skipped != 2 {
+		t.Errorf("summary = %+v; want the image failed and its companion and checksum skipped", summary)
+	}
+	for _, object := range []string{
+		"24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.manifest",
+		"24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.img.xz.sha256",
+	} {
+		path := filepath.Join(env.store.root, "noble", filepath.FromSlash(object))
+		if _, err := os.Stat(path); err == nil {
+			t.Errorf("%s was uploaded without its image", object)
+		} else if !os.IsNotExist(err) {
+			t.Errorf("stat %s: %v", object, err)
+		}
+	}
+	if !strings.Contains(logs.String(), "skipping companion of unavailable image") {
+		t.Errorf("logs = %q; want the skipped companion logged", logs.String())
+	}
+	if !strings.Contains(logs.String(), "skipping checksum of unavailable image") {
+		t.Errorf("logs = %q; want the skipped checksum logged", logs.String())
+	}
+}
+
 // TestSyncCancellationReportsAborted checks that an interrupted upload pass
 // reports unprocessed targets as aborted rather than failed.
 func TestSyncCancellationReportsAborted(t *testing.T) {

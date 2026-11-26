@@ -120,7 +120,7 @@ type Result struct {
 	Object    string `json:"object"`
 	Source    string `json:"source"`
 	Kind      string `json:"kind"`
-	Status    string `json:"status"` // planned, existing, uploaded, failed, aborted
+	Status    string `json:"status"` // planned, existing, uploaded, skipped, failed, aborted
 	Error     string `json:"error,omitempty"`
 }
 
@@ -128,6 +128,7 @@ type Result struct {
 const (
 	statusExisting = "existing"
 	statusUploaded = "uploaded"
+	statusSkipped  = "skipped"
 	statusFailed   = "failed"
 	statusAborted  = "aborted"
 )
@@ -140,6 +141,7 @@ type Summary struct {
 	Planned  int      `json:"planned"`
 	Existing int      `json:"existing"`
 	Uploaded int      `json:"uploaded"`
+	Skipped  int      `json:"skipped"`
 	Failed   int      `json:"failed"`
 	Aborted  int      `json:"aborted"`
 	DryRun   bool     `json:"dry_run"`
@@ -276,6 +278,8 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 			summary.Existing++
 		case statusUploaded:
 			summary.Uploaded++
+		case statusSkipped:
+			summary.Skipped++
 		case statusFailed:
 			summary.Failed++
 		case statusAborted:
@@ -285,6 +289,7 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 	s.logger().Info("cdimage upload pass complete",
 		"existing", summary.Existing,
 		"uploaded", summary.Uploaded,
+		"skipped", summary.Skipped,
 		"failed", summary.Failed,
 		"aborted", summary.Aborted,
 	)
@@ -556,37 +561,192 @@ func abortedISOUnitResults(unit isoUnit, err error) []Result {
 }
 
 // execute applies the add-only gate, downloads missing bytes and uploads them.
+// Images are uploaded first; companions and their per-artifact checksums are
+// only considered once every image has been settled, so they can never be
+// uploaded for an image that failed or is missing.
 func (s *Syncer) execute(ctx context.Context, p prepared) []Result {
 	results := make([]Result, len(p.targets))
 	sem := make(chan struct{}, s.Config.Concurrency)
-	var wg sync.WaitGroup
+
+	artifactBySource := make(map[string]int)
+	artifactByObject := make(map[string]int)
+	var artifacts, dependents []int
 	for i, target := range p.targets {
-		i, target := i, target
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-			case <-ctx.Done():
-				results[i] = resultFor(target, statusAborted, ctx.Err())
-				return
-			}
-			defer func() { <-sem }()
-			status, err := s.apply(ctx, p, target)
-			status = resultStatus(ctx, status, err)
-			results[i] = resultFor(target, status, err)
-			if status == statusFailed {
-				s.logger().Warn("target failed",
-					"container", target.Container,
-					"object", target.Object,
-					"source", target.Source,
-					"err", err,
-				)
-			}
-		}()
+		switch target.Kind {
+		case KindArtifact:
+			artifacts = append(artifacts, i)
+			artifactBySource[target.Source] = i
+			artifactByObject[objectKey(target.Container, target.Object)] = i
+		case KindCompanion, KindChecksum:
+			dependents = append(dependents, i)
+		default:
+			artifacts = append(artifacts, i)
+		}
 	}
-	wg.Wait()
+
+	apply := func(indices []int, run func(Target) (string, error)) {
+		var wg sync.WaitGroup
+		for _, i := range indices {
+			i := i
+			target := p.targets[i]
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				select {
+				case sem <- struct{}{}:
+				case <-ctx.Done():
+					results[i] = resultFor(target, statusAborted, ctx.Err())
+					return
+				}
+				defer func() { <-sem }()
+				status, err := run(target)
+				status = resultStatus(ctx, status, err)
+				results[i] = resultFor(target, status, err)
+				if status == statusFailed {
+					s.logger().Warn("target failed",
+						"container", target.Container,
+						"object", target.Object,
+						"source", target.Source,
+						"err", err,
+					)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	apply(artifacts, func(target Target) (string, error) {
+		return s.apply(ctx, p, target)
+	})
+	apply(dependents, func(target Target) (string, error) {
+		switch target.Kind {
+		case KindCompanion:
+			return s.applyCompanion(ctx, p, results, artifactBySource, target)
+		case KindChecksum:
+			return s.applyChecksum(ctx, p, results, artifactByObject, target)
+		default:
+			return s.apply(ctx, p, target)
+		}
+	})
 	return results
+}
+
+// applyCompanion uploads a companion only after confirming that the image it
+// accompanies is present. An image that failed to upload, or that was never
+// planned, must not leave orphan companions behind.
+func (s *Syncer) applyCompanion(ctx context.Context, p prepared, results []Result, artifactBySource map[string]int, target Target) (string, error) {
+	base, ok := p.translator.companionBase(target.Source)
+	if !ok {
+		err := fmt.Errorf("%s: no primary image resolved", target.Source)
+		s.logSkippedCompanion(target, "", err.Error())
+		return statusSkipped, err
+	}
+
+	if i, ok := artifactBySource[base]; ok {
+		switch results[i].Status {
+		case statusExisting, statusUploaded:
+		case statusAborted:
+			return statusAborted, fmt.Errorf("primary image %s was aborted", base)
+		default:
+			err := fmt.Errorf("primary image %s was not uploaded", base)
+			s.logSkippedCompanion(target, base, err.Error())
+			return statusSkipped, err
+		}
+	}
+
+	// The image may exist even when its source was not part of this plan (for
+	// example when another source produced the same canonical object). The
+	// store is authoritative.
+	primary, err := p.translator.Translate(SourceFile{Path: base}, SourceMeta{Serial: target.Serial})
+	if err != nil {
+		s.logSkippedCompanion(target, base, err.Error())
+		return statusSkipped, err
+	}
+	exists, err := s.targetExists(ctx, primary)
+	if err != nil {
+		return statusFailed, err
+	}
+	if !exists {
+		err := fmt.Errorf("primary image %s is missing from storage", base)
+		s.logSkippedCompanion(target, base, err.Error())
+		return statusSkipped, err
+	}
+	return s.apply(ctx, p, target)
+}
+
+// logSkippedCompanion records why a companion was not uploaded.
+func (s *Syncer) logSkippedCompanion(target Target, primary, reason string) {
+	s.logger().Warn("skipping companion of unavailable image",
+		"container", target.Container,
+		"object", target.Object,
+		"source", target.Source,
+		"primary", primary,
+		"reason", reason,
+	)
+}
+
+// applyChecksum uploads a per-artifact checksum only after confirming that the
+// image it describes is present.
+func (s *Syncer) applyChecksum(ctx context.Context, p prepared, results []Result, artifactByObject map[string]int, target Target) (string, error) {
+	imageObject, ok := checksumImageObject(target.Object)
+	if !ok {
+		err := fmt.Errorf("%s: no image object for checksum", target.Object)
+		s.logSkippedChecksum(target, "", err.Error())
+		return statusSkipped, err
+	}
+
+	if i, ok := artifactByObject[objectKey(target.Container, imageObject)]; ok {
+		switch results[i].Status {
+		case statusExisting, statusUploaded:
+		case statusAborted:
+			return statusAborted, fmt.Errorf("image %s was aborted", imageObject)
+		default:
+			err := fmt.Errorf("image %s was not uploaded", imageObject)
+			s.logSkippedChecksum(target, imageObject, err.Error())
+			return statusSkipped, err
+		}
+	}
+
+	// The image may exist even when its source was not part of this plan (for
+	// example when another source produced the same canonical object). The
+	// store is authoritative.
+	image := Target{Container: target.Container, Object: imageObject}
+	exists, err := s.targetExists(ctx, image)
+	if err != nil {
+		return statusFailed, err
+	}
+	if !exists {
+		err := fmt.Errorf("image %s is missing from storage", imageObject)
+		s.logSkippedChecksum(target, imageObject, err.Error())
+		return statusSkipped, err
+	}
+	return s.apply(ctx, p, target)
+}
+
+// logSkippedChecksum records why a per-artifact checksum was not uploaded.
+func (s *Syncer) logSkippedChecksum(target Target, image, reason string) {
+	s.logger().Warn("skipping checksum of unavailable image",
+		"container", target.Container,
+		"object", target.Object,
+		"source", target.Source,
+		"image", image,
+		"reason", reason,
+	)
+}
+
+func objectKey(container, object string) string {
+	return container + "\x00" + object
+}
+
+// checksumImageObject returns the canonical image name a per-artifact checksum
+// belongs to.
+func checksumImageObject(object string) (string, bool) {
+	for _, suffix := range []string{".sha256.gpg", ".sha256"} {
+		if strings.HasSuffix(object, suffix) {
+			return strings.TrimSuffix(object, suffix), true
+		}
+	}
+	return "", false
 }
 
 // executeISOs resolves ISO serials and uploads each ISO while it is staged.
@@ -678,10 +838,23 @@ func (s *Syncer) applyISOUnit(ctx context.Context, p prepared, unit isoUnit) ([]
 	s.release(unit.primary.Path)
 	record(primary, status, err)
 
+	// Companions are only meaningful next to a present image. If the ISO did
+	// not make it into the store, skip them instead of leaving orphans behind.
+	primaryAvailable := status == statusExisting || status == statusUploaded
 	for _, file := range unit.companions {
 		companion, err := p.translator.Translate(file, SourceMeta{Serial: serial})
 		if err != nil {
 			issues = append(issues, err)
+			continue
+		}
+		if !primaryAvailable {
+			companionStatus := statusSkipped
+			if status == statusAborted {
+				companionStatus = statusAborted
+			}
+			err := fmt.Errorf("primary image %s was not uploaded", unit.primary.Path)
+			s.logSkippedCompanion(companion, unit.primary.Path, err.Error())
+			record(companion, companionStatus, err)
 			continue
 		}
 		status, err := s.apply(ctx, p, companion)
@@ -689,6 +862,16 @@ func (s *Syncer) applyISOUnit(ctx context.Context, p prepared, unit isoUnit) ([]
 	}
 
 	for _, target := range checksumTargetsFor(primary, p) {
+		if !primaryAvailable {
+			checksumStatus := statusSkipped
+			if status == statusAborted {
+				checksumStatus = statusAborted
+			}
+			err := fmt.Errorf("primary image %s was not uploaded", unit.primary.Path)
+			s.logSkippedChecksum(target, primary.Object, err.Error())
+			record(target, checksumStatus, err)
+			continue
+		}
 		status, err := s.apply(ctx, p, target)
 		record(target, status, err)
 	}
@@ -967,7 +1150,7 @@ func (s *Syncer) verify(ctx context.Context, p prepared, results []Result) error
 	var errs []error
 	checksums := make(map[string][]Target)
 	for i, target := range p.targets {
-		if results[i].Status == "failed" {
+		if results[i].Status != statusExisting && results[i].Status != statusUploaded {
 			continue
 		}
 		if _, ok := s.Index.Lookup(target.Container, target.Object); !ok {
