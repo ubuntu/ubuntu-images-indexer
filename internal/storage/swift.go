@@ -35,12 +35,21 @@ func New(opts Options) *Swift {
 	}
 }
 
-// Containers implements Storage. It lists every container in the account.
+// Containers implements Storage. It lists every container in the account except
+// _segments container.
 func (s *Swift) Containers(ctx context.Context) ([]string, error) {
-	names, err := s.conn.ContainerNamesAll(ctx, nil)
+	unfiltered_names, err := s.conn.ContainerNamesAll(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("list containers: %w", err)
 	}
+
+	var names []string
+	for _, name := range unfiltered_names {
+		if !strings.HasSuffix(name, "_segments") {
+			names = append(names, name)
+		}
+	}
+
 	return names, nil
 }
 
