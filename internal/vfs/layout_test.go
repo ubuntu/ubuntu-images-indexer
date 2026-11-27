@@ -43,6 +43,8 @@ func TestLayoutVirtual(t *testing.T) {
 			"ubuntu/releases/24.04/release/ubuntu-24.04-wsl-amd64.wsl",
 			"ubuntu/releases/noble/release/ubuntu-24.04-wsl-amd64.wsl",
 		}},
+		{LayoutReleases, "24.04/ubuntu-server/ubuntu-server_live_24.04_amd64_20240418.iso", []string{"24.04/ubuntu-24.04-live-server-amd64.iso", "noble/ubuntu-24.04-live-server-amd64.iso"}},
+		{LayoutReleases, "24.04/ubuntu-wsl/ubuntu-wsl_24.04_amd64_20240418.wsl", []string{"24.04/ubuntu-24.04-wsl-amd64.wsl", "noble/ubuntu-24.04-wsl-amd64.wsl"}},
 		{LayoutCDImage, "24.04/ubuntu-core/ubuntu-core_24_amd64_20240419.img.xz", []string{"ubuntu-core/24/stable/current/ubuntu-core-24-amd64.img.xz"}},
 		{LayoutCDImage, "24.04/netboot/amd64/linux", []string{"netboot/noble/amd64/linux"}},
 		{LayoutCDImage, "24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem_20260423-1.tar.gz", []string{
@@ -223,12 +225,90 @@ func TestViewChecksumAliases(t *testing.T) {
 	}
 
 	releases := cat.View(context.Background(), st, LayoutReleases)
-	if _, err := fs.Stat(releases, "24.04/SHA256SUMS"); err == nil {
-		t.Error("releases layout synthesised SHA256SUMS")
+	if got := readFile(t, releases, "24.04/SHA256SUMS"); got != "sums" {
+		t.Errorf("releases SHA256SUMS content = %q", got)
+	}
+	if _, err := fs.Stat(releases, "24.04/SHA256SUMS.gpg"); err == nil {
+		t.Error("releases synthesised SHA256SUMS.gpg without a signature")
+	}
+	old := cat.View(context.Background(), st, LayoutOldReleases)
+	if got := readFile(t, old, "24.04/SHA256SUMS"); got != "sums" {
+		t.Errorf("old-releases SHA256SUMS content = %q", got)
 	}
 	images := cat.View(context.Background(), st, LayoutImages)
 	if _, err := fs.Stat(images, "noble/24.04.3/ubuntu/SHA256SUMS"); err == nil {
 		t.Error("images layout synthesised SHA256SUMS")
+	}
+}
+
+// TestLayoutOldReleasesVirtual checks the historical archive shapes the old
+// layout exposes for official and flavour artifacts.
+func TestLayoutOldReleasesVirtual(t *testing.T) {
+	cases := []struct {
+		canonical string
+		want      []string
+	}{
+		{
+			"24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso",
+			[]string{
+				"24.04/ubuntu-24.04.3-desktop-amd64.iso",
+				"noble/ubuntu-24.04.3-desktop-amd64.iso",
+				"24.04.3/ubuntu-24.04.3-desktop-amd64.iso",
+				"releases/24.04/release/ubuntu-24.04.3-desktop-amd64.iso",
+				"releases/noble/release/ubuntu-24.04.3-desktop-amd64.iso",
+				"releases/24.04.3/release/ubuntu-24.04.3-desktop-amd64.iso",
+				"ports/releases/24.04/release/ubuntu-24.04.3-desktop-amd64.iso",
+				"ports/releases/noble/release/ubuntu-24.04.3-desktop-amd64.iso",
+				"ports/releases/24.04.3/release/ubuntu-24.04.3-desktop-amd64.iso",
+			},
+		},
+		{
+			"24.04.5/kubuntu/kubuntu_desktop_24.04.5_amd64_20240418.iso",
+			[]string{
+				"kubuntu/24.04/kubuntu-24.04.5-desktop-amd64.iso",
+				"kubuntu/noble/kubuntu-24.04.5-desktop-amd64.iso",
+				"kubuntu/24.04.5/kubuntu-24.04.5-desktop-amd64.iso",
+				"kubuntu/24.04/release/kubuntu-24.04.5-desktop-amd64.iso",
+				"kubuntu/noble/release/kubuntu-24.04.5-desktop-amd64.iso",
+				"kubuntu/24.04.5/release/kubuntu-24.04.5-desktop-amd64.iso",
+				"kubuntu/releases/24.04/release/kubuntu-24.04.5-desktop-amd64.iso",
+				"kubuntu/releases/noble/release/kubuntu-24.04.5-desktop-amd64.iso",
+				"kubuntu/releases/24.04.5/release/kubuntu-24.04.5-desktop-amd64.iso",
+				"kubuntu/ports/releases/24.04/release/kubuntu-24.04.5-desktop-amd64.iso",
+				"kubuntu/ports/releases/noble/release/kubuntu-24.04.5-desktop-amd64.iso",
+				"kubuntu/ports/releases/24.04.5/release/kubuntu-24.04.5-desktop-amd64.iso",
+			},
+		},
+	}
+	for _, tc := range cases {
+		got := LayoutOldReleases.virtual("noble", tc.canonical)
+		for _, want := range tc.want {
+			if !slices.Contains(got, want) {
+				t.Errorf("old-releases virtual(%q) = %v; missing %q", tc.canonical, got, want)
+			}
+		}
+	}
+}
+
+func TestViewOldReleasesTree(t *testing.T) {
+	v := newLayoutView(t, LayoutOldReleases)
+	if got := readFile(t, v, "24.04.3/ubuntu-24.04.3-desktop-amd64.iso"); got != "desktop" {
+		t.Errorf("flat official content = %q", got)
+	}
+	if got := readFile(t, v, "releases/24.04/release/ubuntu-24.04.3-desktop-amd64.iso"); got != "desktop" {
+		t.Errorf("nested official content = %q", got)
+	}
+	if got := readFile(t, v, "ports/releases/24.04/release/ubuntu-24.04.3-desktop-amd64.iso"); got != "desktop" {
+		t.Errorf("ports official content = %q", got)
+	}
+	if got := readFile(t, v, "kubuntu/releases/24.04/release/kubuntu-24.04.5-desktop-amd64.iso"); got != "kubuntu" {
+		t.Errorf("flavour release content = %q", got)
+	}
+	if got := readFile(t, v, "kubuntu/24.04/kubuntu-24.04.5-desktop-amd64.iso"); got != "kubuntu" {
+		t.Errorf("flavour flat content = %q", got)
+	}
+	if got := readFile(t, v, "24.04/SHA256SUMS"); got != "sums5" {
+		t.Errorf("old-releases SHA256SUMS content = %q", got)
 	}
 }
 
@@ -242,6 +322,12 @@ func TestViewReleasesTree(t *testing.T) {
 	}
 	if got := readFile(t, v, "24.04/netboot/amd64/linux"); got != "kernel" {
 		t.Errorf("netboot content = %q", got)
+	}
+	if got := readFile(t, v, "24.04/ubuntu-24.04-live-server-amd64.iso"); got != "server" {
+		t.Errorf("server content = %q", got)
+	}
+	if got := readFile(t, v, "24.04/ubuntu-24.04-wsl-amd64.wsl"); got != "wsl" {
+		t.Errorf("wsl content = %q", got)
 	}
 	entries, err := fs.ReadDir(v, "24.04")
 	if err != nil {

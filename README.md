@@ -31,9 +31,9 @@ the object bytes through ubimi.
 The architecture of ubimi keeps the swift calls abstracted behind a generic
 "storage" interface, allowing easy swapping of the Object Storage backend. The
 HTTP and rsync listeners both render the canonical images tree through a
-`vfs.Layout`, which projects the legacy `cdimage.ubuntu.com` and
-`releases.ubuntu.com` trees out of it, so the same semantic model serves both
-the old and the current layouts.
+`vfs.Layout`, which projects the legacy `cdimage.ubuntu.com`,
+`releases.ubuntu.com` and `old-releases.ubuntu.com` trees out of it, so the same
+semantic model serves both the old and the current layouts.
 
 ## Local development
 
@@ -50,14 +50,15 @@ go build ./cmd/ubimi
 Building requires a C toolchain (cgo), because the rsync support pulls in the
 `gokrazy/rsync` dependency chain (see below).
 
-## Importing cdimage.ubuntu.com
+## Importing cdimage and release trees
 
-`cmd/cdimage-sync` is a separate one-shot importer for released
-`cdimage.ubuntu.com` artifacts. It inventories the source tree with `rsync`,
-downloads changed or missing files over HTTP, translates them into the canonical
-`{release}/{product}/{artifact}` layout, reads ISO serials from `.disk/info` with
-`bsdtar`, and uploads the canonical objects with `swift upload`. ubimi itself
-stays read-only and continues to serve the canonical tree through its layouts.
+`cmd/cdimage-sync` is a separate one-shot importer for released Ubuntu artifacts.
+It inventories every configured upstream tree with `rsync`, resolves file
+symlinks to their real targets, downloads changed or missing files over HTTP,
+translates them into the canonical `{release}/{product}/{artifact}` layout,
+reads ISO serials from `.disk/info` with `bsdtar`, and uploads the canonical
+objects with `swift upload`. ubimi itself stays read-only and continues to serve
+the canonical tree through its layouts.
 
 The sync is add-only: it never deletes or updates an existing canonical object.
 A second run is therefore idempotent, and a rebuilt image with a new serial
@@ -68,7 +69,8 @@ Artifacts are staged in `work_dir` only while they are in flight: each source is
 downloaded, uploaded, and removed from the staging directory, with at most
 `concurrency` files staged at once. ISO serials are read from the staged ISO
 immediately before its upload, so the work directory does not need room for the
-whole source tree.
+whole source tree. Historical ISOs without a usable `.disk/info` fall back to
+their modification-time serial.
 
 ```sh
 # Prerequisites: rsync, bsdtar (libarchive-tools) and the swift client.
@@ -79,13 +81,13 @@ go build ./cmd/cdimage-sync
 
 Configuration lives in the `[cdimage_sync]` section and reuses the `[storage]`
 credentials, which are passed to the `swift` CLI as `OS_*` environment
-variables. Set `storage.storage_url` when the object-store endpoint must be
-pinned instead of discovered from the Keystone catalog:
+variables. Each upstream tree is a `[[cdimage_sync.sources]]` table; `name` is
+required and unique, and `layout` selects the source path grammar. The old
+top-level `rsync_url`/`http_url` keys are no longer accepted; move them into a
+`cdimage` source table:
 
 ```toml
 [cdimage_sync]
-rsync_url   = "rsync://cdimage.ubuntu.com/cdimage"
-http_url    = "https://cdimage.ubuntu.com"
 work_dir    = "/var/tmp/cdimage-sync"
 concurrency = 4
 dry_run     = false
@@ -93,15 +95,54 @@ verify      = true
 bsdtar      = "bsdtar"
 swift       = "swift"
 rsync       = "rsync"
+
+[[cdimage_sync.sources]]
+name      = "cdimage"
+layout    = "cdimage"
+rsync_url = "rsync://cdimage.ubuntu.com/cdimage"
+http_url  = "https://cdimage.ubuntu.com"
+
+[[cdimage_sync.sources]]
+name      = "releases"
+layout    = "releases"
+rsync_url = "rsync://cdimage.ubuntu.com/releases"
+http_url  = "https://releases.ubuntu.com"
+
+[[cdimage_sync.sources]]
+name      = "old-releases"
+layout    = "old-releases"
+rsync_url = "rsync://cdimage.ubuntu.com/old-releases/releases/"
+http_url  = "https://old-releases.ubuntu.com/releases"
+```
+
+New targets are not defaults: a configuration keeps syncing exactly the sources
+it lists. Global `include`/`exclude` globs apply to every source, and the same
+keys inside a source table narrow that source.
+
+`old-releases` is a multi-TB historical archive. Configure it, but backfill it
+separately so routine runs stay small:
+
+```sh
+# Inspect the plan first, then import a small sample.
+./cdimage-sync -config config.toml -source old-releases -dry-run -json > /tmp/old-releases.json
+./cdimage-sync -config config.toml -source old-releases -limit 3
+
+# Import releases.ubuntu.com on its own.
+./cdimage-sync -config config.toml -source releases
+
+# Keep every configured tree current.
+./cdimage-sync -config config.toml
 ```
 
 Useful flags:
 
+- `-source` limits the run to a comma-separated subset of configured sources;
 - `-dry-run` prints the target plan without downloading or uploading (ISO
   serials in this mode are the best-effort mtime values);
-- `-json` emits a machine-readable plan/summary;
+- `-json` emits a machine-readable plan/summary, including per-source counts;
 - `-verify`/`-verify=false` overrides post-upload vfs verification;
-- `-limit` and `-filter` narrow a debugging run.
+- `-limit` and `-filter` narrow a debugging run and apply globally, after
+  per-source selection.
 
 Exit status is `0` when every target already existed or was uploaded and
 verified, `1` when one or more targets failed or the run was interrupted, and
@@ -121,7 +162,11 @@ rsync listener exposes that tree through one module per legacy layout:
   that serves images also exposes `SHA256SUMS` and `SHA256SUMS.gpg`, aliasing
   the first per-artifact checksum served there, as the old tree did;
 - `releases` presents the old `releases.ubuntu.com` tree, projecting onto paths
-  such as `24.04/ubuntu-...iso`;
+  such as `24.04/ubuntu-...iso`, including server and WSL images, and the same
+  folder-level checksum aliases;
+- `old-releases` presents the historical `old-releases.ubuntu.com/releases`
+  archive, including the flat official tree, the nested `releases/...` and
+  `ports/releases/...` trees, and the flavour product shapes;
 - `images` exposes the canonical tree unchanged, but keeps each object's
   per-series container as the first path segment
   (`noble/24.04/ubuntu/...`).

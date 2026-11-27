@@ -243,8 +243,12 @@ func (e *testEnv) listing() string {
 
 func (e *testEnv) config(dryRun bool) Config {
 	return Config{
-		RsyncURL:    "rsync://example/cdimage",
-		HTTPURL:     e.httpBase,
+		Sources: []Source{{
+			Name:     "cdimage",
+			Layout:   layoutCDImage,
+			RsyncURL: "rsync://example/cdimage",
+			HTTPURL:  e.httpBase,
+		}},
 		WorkDir:     e.workDir,
 		Concurrency: 2,
 		DryRun:      dryRun,
@@ -261,6 +265,68 @@ func (e *testEnv) sync(ctx context.Context, dryRun bool) (Summary, error) {
 	}
 	idx := index.New()
 	syncer := New(e.config(dryRun), e.store, idx)
+	syncer.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	return syncer.Run(ctx)
+}
+
+// serveFiles starts an HTTP server for one source's file map and returns its
+// base URL.
+func (e *testEnv) serveFiles(files map[string]testSource) string {
+	e.t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.requests.Add(1)
+		source, ok := files[strings.TrimPrefix(r.URL.Path, "/")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		io.WriteString(w, source.content)
+	}))
+	e.t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func listingFor(files map[string]testSource) string {
+	var b strings.Builder
+	names := make([]string, 0, len(files))
+	for path := range files {
+		names = append(names, path)
+	}
+	slices.Sort(names)
+	for _, path := range names {
+		source := files[path]
+		fmt.Fprintf(&b, "-rw-r--r-- %10d %s %s\n", len(source.content), source.mtime.UTC().Format("2006/01/02 15:04:05"), path)
+	}
+	return b.String()
+}
+
+// syncMulti runs the syncer against several sources, each with its own rsync
+// listing. The fake rsync script dispatches on the source URL.
+func (e *testEnv) syncMulti(ctx context.Context, dryRun bool, sources []Source, listings map[string]string) (Summary, error) {
+	e.t.Helper()
+	var script strings.Builder
+	script.WriteString("#!/bin/sh\nfor last; do :; done\ncase \"$last\" in\n")
+	for _, src := range sources {
+		path := filepath.Join(e.dir, "listing-"+src.Name)
+		if err := os.WriteFile(path, []byte(listings[src.Name]), 0o644); err != nil {
+			e.t.Fatal(err)
+		}
+		fmt.Fprintf(&script, "  %q) cat %q ;;\n", src.RsyncURL, path)
+	}
+	script.WriteString("  *) echo \"unexpected rsync url: $last\" >&2; exit 1 ;;\nesac\n")
+	e.writeScript("rsync", script.String())
+
+	cfg := Config{
+		Sources:     sources,
+		WorkDir:     e.workDir,
+		Concurrency: 2,
+		DryRun:      dryRun,
+		Verify:      true,
+		Bsdtar:      "bsdtar",
+		Swift:       "swift",
+		Rsync:       "rsync",
+	}
+	syncer := New(cfg, e.store, index.New())
 	syncer.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	return syncer.Run(ctx)
 }
@@ -400,6 +466,262 @@ func TestSyncEndToEnd(t *testing.T) {
 	}
 	if string(drySwift) != string(swiftBefore) {
 		t.Error("dry-run invoked swift upload")
+	}
+}
+
+// TestDownloadStagesPerSource checks that equal relative paths from different
+// sources are staged separately and fetched from their own HTTP base.
+func TestDownloadStagesPerSource(t *testing.T) {
+	env := newTestEnv(t)
+	at := time.Date(2026, 4, 23, 10, 0, 0, 0, time.UTC)
+	baseA := env.serveFiles(map[string]testSource{"same/path.iso": {"source a", at}})
+	baseB := env.serveFiles(map[string]testSource{"same/path.iso": {"source b", at}})
+	syncer := New(Config{
+		Sources: []Source{
+			{Name: "a", Layout: layoutCDImage, HTTPURL: baseA},
+			{Name: "b", Layout: layoutOldReleases, HTTPURL: baseB},
+		},
+		WorkDir: env.workDir,
+	}, nil, nil)
+	syncer.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	syncer.sources = map[string]Source{
+		"a": syncer.Config.Sources[0],
+		"b": syncer.Config.Sources[1],
+	}
+
+	localA, err := syncer.download(context.Background(), "a", "same/path.iso")
+	if err != nil {
+		t.Fatalf("download a: %v", err)
+	}
+	localB, err := syncer.download(context.Background(), "b", "same/path.iso")
+	if err != nil {
+		t.Fatalf("download b: %v", err)
+	}
+	if localA == localB {
+		t.Fatalf("both sources staged to %q", localA)
+	}
+	for local, want := range map[string]string{localA: "source a", localB: "source b"} {
+		b, err := os.ReadFile(local)
+		if err != nil {
+			t.Errorf("read %s: %v", local, err)
+			continue
+		}
+		if string(b) != want {
+			t.Errorf("%s = %q; want %q", local, b, want)
+		}
+		if !strings.HasPrefix(local, filepath.Join(env.workDir, "downloads")) {
+			t.Errorf("%s is outside the work directory", local)
+		}
+	}
+	syncer.release("a", "same/path.iso")
+	syncer.release("b", "same/path.iso")
+}
+
+// TestSyncReleasesSource mirrors releases.ubuntu.com, including server and WSL
+// products, and verifies them through the releases layout.
+func TestSyncReleasesSource(t *testing.T) {
+	env := newTestEnv(t)
+	at := time.Date(2026, 4, 23, 10, 0, 0, 0, time.UTC)
+	desktop := "desktop image bytes"
+	server := "server image bytes"
+	wsl := "wsl image bytes"
+	files := map[string]testSource{
+		"noble/ubuntu-24.04.5-desktop-amd64.iso":      {desktop, at},
+		"noble/SHA256SUMS":                            {sumsFor(map[string]string{"ubuntu-24.04.5-desktop-amd64.iso": desktop}), at},
+		"noble/SHA256SUMS.gpg":                        {"signed sums", at},
+		"resolute/ubuntu-26.04-live-server-amd64.iso": {server, at},
+		"resolute/ubuntu-26.04-wsl-amd64.wsl":         {wsl, at},
+	}
+	base := env.serveFiles(files)
+	sources := []Source{{
+		Name: "releases", Layout: layoutReleases,
+		RsyncURL: "rsync://example/releases", HTTPURL: base,
+	}}
+	summary, err := env.syncMulti(context.Background(), false, sources, map[string]string{"releases": listingFor(files)})
+	if err != nil {
+		t.Fatalf("sync: %v\n%+v", err, summary)
+	}
+	if summary.Failed != 0 || summary.Uploaded == 0 {
+		t.Errorf("summary = %+v; want successful uploads", summary)
+	}
+
+	wantObjects := []struct{ container, object, content string }{
+		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso", desktop},
+		{"resolute", "26.04/ubuntu-server/ubuntu-server_live_26.04_amd64_20260418.iso", server},
+		{"resolute", "26.04/ubuntu-wsl/ubuntu-wsl_26.04_amd64_20260423.wsl", wsl},
+	}
+	for _, want := range wantObjects {
+		path := filepath.Join(env.store.root, want.container, filepath.FromSlash(want.object))
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Errorf("missing %s/%s: %v", want.container, want.object, err)
+			continue
+		}
+		if string(b) != want.content {
+			t.Errorf("%s/%s = %q; want %q", want.container, want.object, b, want.content)
+		}
+	}
+
+	idx := index.New()
+	if err := idx.Refresh(context.Background(), env.store); err != nil {
+		t.Fatal(err)
+	}
+	view := vfs.NewCatalog(idx).View(context.Background(), env.store, vfs.LayoutReleases)
+	for _, source := range []string{
+		"noble/ubuntu-24.04.5-desktop-amd64.iso",
+		"resolute/ubuntu-26.04-live-server-amd64.iso",
+		"resolute/ubuntu-26.04-wsl-amd64.wsl",
+	} {
+		if _, _, ok := view.Resolve(source); !ok {
+			t.Errorf("releases layout does not serve %s", source)
+		}
+	}
+	if container, object, ok := view.Resolve("noble/SHA256SUMS"); !ok || container != "noble" || !strings.HasSuffix(object, ".iso.sha256") {
+		t.Errorf("releases SHA256SUMS alias = %q, %q, %v", container, object, ok)
+	}
+
+	// A second run is add-only.
+	before, err := os.ReadFile(env.swiftLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary2, err := env.syncMulti(context.Background(), false, sources, map[string]string{"releases": listingFor(files)})
+	if err != nil {
+		t.Fatalf("second sync: %v", err)
+	}
+	if summary2.Uploaded != 0 || summary2.Existing != summary2.Targets {
+		t.Errorf("second summary = %+v; want all existing", summary2)
+	}
+	after, err := os.ReadFile(env.swiftLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Error("second run uploaded an object")
+	}
+}
+
+// TestSyncMultiSourceDeduplicates checks that the same canonical object from
+// two sources is downloaded and uploaded once, choosing the earlier source and
+// dropping the other source's companions.
+func TestSyncMultiSourceDeduplicates(t *testing.T) {
+	env := newTestEnv(t)
+	at := time.Date(2026, 4, 23, 10, 0, 0, 0, time.UTC)
+	iso := "same image bytes"
+	manifest := "same manifest bytes"
+	cdimageFiles := map[string]testSource{
+		"ubuntu/releases/trusty/release/ubuntu-14.04.6-desktop-amd64.iso":          {iso, at},
+		"ubuntu/releases/trusty/release/ubuntu-14.04.6-desktop-amd64.iso.manifest": {manifest, at},
+	}
+	oldFiles := map[string]testSource{
+		"trusty/ubuntu-14.04.6-desktop-amd64.iso":          {iso, at},
+		"trusty/ubuntu-14.04.6-desktop-amd64.iso.manifest": {manifest, at},
+	}
+	cdimageBase := env.serveFiles(cdimageFiles)
+	oldBase := env.serveFiles(oldFiles)
+	sources := []Source{
+		{Name: "cdimage", Layout: layoutCDImage, RsyncURL: "rsync://example/cdimage", HTTPURL: cdimageBase},
+		{Name: "old-releases", Layout: layoutOldReleases, RsyncURL: "rsync://example/old-releases", HTTPURL: oldBase},
+	}
+	listings := map[string]string{
+		"cdimage":      listingFor(cdimageFiles),
+		"old-releases": listingFor(oldFiles),
+	}
+	summary, err := env.syncMulti(context.Background(), false, sources, listings)
+	if err != nil {
+		t.Fatalf("sync: %v\n%+v", err, summary)
+	}
+	if summary.Uploaded != 2 || summary.Failed != 0 {
+		t.Errorf("summary = %+v; want the ISO and its manifest uploaded once", summary)
+	}
+	// One ISO and one manifest were fetched, both from the first source.
+	if got := env.requests.Load(); got != 2 {
+		t.Errorf("HTTP requests = %d; want 2 (one ISO and one manifest)", got)
+	}
+	if len(summary.Sources) != 2 {
+		t.Fatalf("summary.Sources = %+v", summary.Sources)
+	}
+	if summary.Sources[0].Uploaded != 2 || summary.Sources[1].Uploaded != 0 {
+		t.Errorf("per-source uploads = %+v; want the first source to win", summary.Sources)
+	}
+	if summary.Sources[1].Targets != 0 {
+		t.Errorf("second source targets = %d; want 0 after de-duplication", summary.Sources[1].Targets)
+	}
+
+	objects := []string{
+		"14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64_20260423.iso",
+		"14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64_20260423.iso.manifest",
+	}
+	for _, object := range objects {
+		path := filepath.Join(env.store.root, "trusty", filepath.FromSlash(object))
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("missing %s: %v", object, err)
+		}
+	}
+}
+
+// TestSyncOldReleasesSource mirrors the historical flat, nested, ports and
+// flavour shapes and verifies them through the old-releases layout.
+func TestSyncOldReleasesSource(t *testing.T) {
+	env := newTestEnv(t)
+	at := time.Date(2026, 4, 23, 10, 0, 0, 0, time.UTC)
+	files := map[string]testSource{
+		"jaunty/ubuntu-9.04-desktop-amd64.iso":                                  {"desktop", at},
+		"jaunty/SHA256SUMS":                                                     {sumsFor(map[string]string{"ubuntu-9.04-desktop-amd64.iso": "desktop"}), at},
+		"releases/jaunty/release/ubuntu-9.04-dvd-amd64.iso":                     {"dvd", at},
+		"ports/releases/gutsy/release/ubuntu-7.10-alternate-hppa.iso":           {"hppa", at},
+		"kubuntu/ports/releases/jaunty/release/kubuntu-9.04-alternate-hppa.iso": {"kubuntu", at},
+	}
+	base := env.serveFiles(files)
+	sources := []Source{{
+		Name: "old-releases", Layout: layoutOldReleases,
+		RsyncURL: "rsync://example/old-releases", HTTPURL: base,
+	}}
+	summary, err := env.syncMulti(context.Background(), false, sources, map[string]string{"old-releases": listingFor(files)})
+	if err != nil {
+		t.Fatalf("sync: %v\n%+v", err, summary)
+	}
+	if summary.Uploaded == 0 || summary.Failed != 0 {
+		t.Errorf("summary = %+v", summary)
+	}
+
+	idx := index.New()
+	if err := idx.Refresh(context.Background(), env.store); err != nil {
+		t.Fatal(err)
+	}
+	view := vfs.NewCatalog(idx).View(context.Background(), env.store, vfs.LayoutOldReleases)
+	for _, source := range []string{
+		"jaunty/ubuntu-9.04-desktop-amd64.iso",
+		"releases/jaunty/release/ubuntu-9.04-dvd-amd64.iso",
+		"ports/releases/gutsy/release/ubuntu-7.10-alternate-hppa.iso",
+		"kubuntu/ports/releases/jaunty/release/kubuntu-9.04-alternate-hppa.iso",
+	} {
+		if _, _, ok := view.Resolve(source); !ok {
+			t.Errorf("old-releases layout does not serve %s", source)
+		}
+	}
+	if container, object, ok := view.Resolve("jaunty/SHA256SUMS"); !ok || container != "jaunty" || !strings.HasSuffix(object, ".iso.sha256") {
+		t.Errorf("old-releases SHA256SUMS alias = %q, %q, %v", container, object, ok)
+	}
+}
+
+// TestSyncISOWithoutDiskInfoUsesMTimeSerial checks the fallback for historical
+// ISOs that do not carry a usable .disk/info.
+func TestSyncISOWithoutDiskInfoUsesMTimeSerial(t *testing.T) {
+	env := newTestEnv(t)
+	at := time.Date(2026, 4, 23, 10, 0, 0, 0, time.UTC)
+	env.add("ubuntu/releases/24.04/release/ubuntu-24.04.5-server-amd64.iso", "server image bytes", at)
+
+	summary, err := env.sync(context.Background(), false)
+	if err != nil {
+		t.Fatalf("sync: %v\n%+v", err, summary)
+	}
+	if summary.Uploaded == 0 {
+		t.Fatalf("summary = %+v; want an upload", summary)
+	}
+	path := filepath.Join(env.store.root, "noble", "24.04.5", "ubuntu-server", "ubuntu-server_24.04.5_amd64_20260423.iso")
+	if b, err := os.ReadFile(path); err != nil || string(b) != "server image bytes" {
+		t.Errorf("fallback ISO object = %q, %v", b, err)
 	}
 }
 

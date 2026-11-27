@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -28,21 +29,43 @@ type Config struct {
 }
 
 // CDImageSyncConfig controls the one-shot cmd/cdimage-sync importer. It reuses
-// the [storage] credentials and the source rsync/HTTP URLs.
+// the [storage] credentials and mirrors every configured source into the same
+// canonical tree.
 type CDImageSyncConfig struct {
-	RsyncURL    string   `toml:"rsync_url"`
-	HTTPURL     string   `toml:"http_url"`
-	WorkDir     string   `toml:"work_dir"`
-	Concurrency int      `toml:"concurrency"`
-	DryRun      bool     `toml:"dry_run"`
-	Verify      *bool    `toml:"verify"`
-	Bsdtar      string   `toml:"bsdtar"`
-	Swift       string   `toml:"swift"`
-	Rsync       string   `toml:"rsync"`
-	Include     []string `toml:"include"`
-	Exclude     []string `toml:"exclude"`
-	SwiftArgs   []string `toml:"swift_args"`
+	Sources     []SourceConfig `toml:"sources"`
+	WorkDir     string         `toml:"work_dir"`
+	Concurrency int            `toml:"concurrency"`
+	DryRun      bool           `toml:"dry_run"`
+	Verify      *bool          `toml:"verify"`
+	Bsdtar      string         `toml:"bsdtar"`
+	Swift       string         `toml:"swift"`
+	Rsync       string         `toml:"rsync"`
+	Include     []string       `toml:"include"`
+	Exclude     []string       `toml:"exclude"`
+	SwiftArgs   []string       `toml:"swift_args"`
 }
+
+// SourceConfig is one upstream tree the importer mirrors. Name identifies the
+// source in logs, staging paths and the -source flag; Layout selects the source
+// path grammar. HTTPURL is the base the source-relative listing paths are
+// appended to.
+type SourceConfig struct {
+	Name     string   `toml:"name"`
+	Layout   string   `toml:"layout"`
+	RsyncURL string   `toml:"rsync_url"`
+	HTTPURL  string   `toml:"http_url"`
+	Include  []string `toml:"include"`
+	Exclude  []string `toml:"exclude"`
+}
+
+// sourceLayouts lists the source grammars cmd/cdimage-sync understands. It is
+// deliberately narrower than the vfs layouts: the canonical images layout has
+// no upstream tree to mirror.
+var sourceLayouts = []string{"cdimage", "releases", "old-releases"}
+
+// sourceNameRE constrains source names so they are safe as a single path
+// segment in logs, staging paths and the -source flag.
+var sourceNameRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // VerifyEnabled reports whether post-upload verification is on. Verification
 // defaults to true and can be disabled explicitly with verify = false.
@@ -183,7 +206,7 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("invalid config %s: unknown key(s): %s", path, strings.Join(keys, ", "))
 	}
 	c.applyDefaults()
-	if err := c.validate(); err != nil {
+	if err := c.validate(md.IsDefined("cdimage_sync")); err != nil {
 		return nil, fmt.Errorf("invalid config %s: %w", path, err)
 	}
 	return &c, nil
@@ -198,11 +221,9 @@ func (c *Config) applyDefaults() {
 	}
 	c.Storage.PublicURL = strings.TrimRight(c.Storage.PublicURL, "/")
 
-	if c.CDImageSync.RsyncURL == "" {
-		c.CDImageSync.RsyncURL = "rsync://cdimage.ubuntu.com/cdimage"
-	}
-	if c.CDImageSync.HTTPURL == "" {
-		c.CDImageSync.HTTPURL = "https://cdimage.ubuntu.com"
+	for i := range c.CDImageSync.Sources {
+		src := &c.CDImageSync.Sources[i]
+		src.HTTPURL = strings.TrimRight(src.HTTPURL, "/")
 	}
 	if c.CDImageSync.WorkDir == "" {
 		c.CDImageSync.WorkDir = "/var/tmp/cdimage-sync"
@@ -221,7 +242,7 @@ func (c *Config) applyDefaults() {
 	}
 }
 
-func (c *Config) validate() error {
+func (c *Config) validate(syncConfigured bool) error {
 	s := c.Storage
 	switch {
 	case s.AuthURL == "":
@@ -254,17 +275,41 @@ func (c *Config) validate() error {
 		}
 	}
 	sync := c.CDImageSync
+	if syncConfigured && len(sync.Sources) == 0 {
+		return fmt.Errorf("cdimage_sync.sources is required")
+	}
+	if !syncConfigured {
+		return nil
+	}
 	if sync.Concurrency < 1 {
 		return fmt.Errorf("cdimage_sync.concurrency %d is invalid, want at least 1", sync.Concurrency)
 	}
 	if sync.WorkDir == "" {
 		return fmt.Errorf("cdimage_sync.work_dir is required")
 	}
-	if sync.RsyncURL == "" {
-		return fmt.Errorf("cdimage_sync.rsync_url is required")
-	}
-	if u, err := url.Parse(sync.HTTPURL); err != nil || !u.IsAbs() {
-		return fmt.Errorf("cdimage_sync.http_url %q must be an absolute URL", sync.HTTPURL)
+	names := make(map[string]bool, len(sync.Sources))
+	for i, src := range sync.Sources {
+		prefix := fmt.Sprintf("cdimage_sync.sources[%d]", i)
+		switch {
+		case src.Name == "":
+			return fmt.Errorf("%s.name is required", prefix)
+		case src.Name == "." || src.Name == "..":
+			return fmt.Errorf("%s.name %q is not a safe directory name", prefix, src.Name)
+		case !sourceNameRE.MatchString(src.Name):
+			return fmt.Errorf("%s.name %q must match %s", prefix, src.Name, sourceNameRE)
+		case names[src.Name]:
+			return fmt.Errorf("%s.name %q is not unique", prefix, src.Name)
+		}
+		names[src.Name] = true
+		if !slices.Contains(sourceLayouts, src.Layout) {
+			return fmt.Errorf("%s.layout %q is unknown, want one of %s", prefix, src.Layout, strings.Join(sourceLayouts, ", "))
+		}
+		if src.RsyncURL == "" {
+			return fmt.Errorf("%s.rsync_url is required", prefix)
+		}
+		if u, err := url.Parse(src.HTTPURL); err != nil || !u.IsAbs() {
+			return fmt.Errorf("%s.http_url %q must be an absolute URL", prefix, src.HTTPURL)
+		}
 	}
 	return nil
 }

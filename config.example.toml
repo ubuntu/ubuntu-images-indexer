@@ -34,31 +34,31 @@ refresh_interval = "5m"
 
 # Optional rsync daemon listener. Modules named after a known layout expose the
 # canonical images tree through that legacy layout:
-#   cdimage  -> cdimage.ubuntu.com tree
-#   releases -> releases.ubuntu.com tree
-#   images   -> canonical images tree
+#   cdimage      -> cdimage.ubuntu.com tree
+#   releases     -> releases.ubuntu.com tree
+#   old-releases -> old-releases.ubuntu.com/releases archive
+#   images       -> canonical images tree
 # Other module names expose all containers directly. Unlike the HTTP listener,
 # rsync streams object bytes from the object store on demand.
 [rsync]
 # listen = ":873"   # uncomment to enable
-modules = ["cdimage", "releases", "images"]
+modules = ["cdimage", "releases", "old-releases", "images"]
 
 # Optional per-host tree layouts for the HTTP listener. Each host is served the
-# named layout (cdimage, releases or images), which translates the legacy tree
+# named layout (cdimage, releases, old-releases or images), which translates the legacy tree
 # onto the canonical images tree and redirects object requests to the object
 # store. Hosts not listed fall back to the images layout, whose first path
 # segment selects the container (mirroring the Swift URL layout).
 [layouts]
-"cdimage.ubuntu.com"  = "cdimage"
-"releases.ubuntu.com" = "releases"
+"cdimage.ubuntu.com"      = "cdimage"
+"releases.ubuntu.com"     = "releases"
+"old-releases.ubuntu.com" = "old-releases"
 
 # One-shot cdimage.ubuntu.com importer (cmd/cdimage-sync). It reuses the
 # [storage] credentials above, mirrors only released artifacts, never deletes
 # or updates an existing canonical object, and duplicates each release
 # directory's SHA256SUMS per artifact. The section is ignored by ubimi itself.
 [cdimage_sync]
-rsync_url   = "rsync://cdimage.ubuntu.com/cdimage"
-http_url    = "https://cdimage.ubuntu.com"
 work_dir    = "/var/tmp/cdimage-sync"
 concurrency = 4
 dry_run     = false
@@ -68,10 +68,36 @@ swift       = "swift"
 rsync       = "rsync"
 
 # Optional extra include/exclude globs applied on top of the built-in
-# released-only filter. Paths are relative to the cdimage module root.
+# released-only filter, globally and for every source. Paths are relative to
+# each source root. The same keys are also accepted inside a
+# [[cdimage_sync.sources]] table to narrow one source.
 # include = ["*/releases/*/release/*", "ubuntu-core/*/stable/*/*"]
 # exclude = ["*/netboot/*", "netboot/*"]
 
 # Extra arguments appended to every `swift upload` command, for example SLO
 # options for large ISOs.
 # swift_args = []
+
+# Every upstream tree to mirror. name is required, unique and safe as a
+# directory name; layout selects the source path grammar. The HTTP base is the
+# prefix source-relative listing paths are appended to. New sources are not
+# defaults: an existing configuration keeps syncing only what is listed here.
+[[cdimage_sync.sources]]
+name     = "cdimage"
+layout   = "cdimage"
+rsync_url = "rsync://cdimage.ubuntu.com/cdimage"
+http_url  = "https://cdimage.ubuntu.com"
+
+[[cdimage_sync.sources]]
+name     = "releases"
+layout   = "releases"
+rsync_url = "rsync://cdimage.ubuntu.com/releases"
+http_url  = "https://releases.ubuntu.com"
+
+# The historical archive is a multi-TB backfill. Keep it configured, but run it
+# separately with `cdimage-sync -source old-releases` so routine runs stay small.
+[[cdimage_sync.sources]]
+name     = "old-releases"
+layout   = "old-releases"
+rsync_url = "rsync://cdimage.ubuntu.com/old-releases/releases/"
+http_url  = "https://old-releases.ubuntu.com/releases"

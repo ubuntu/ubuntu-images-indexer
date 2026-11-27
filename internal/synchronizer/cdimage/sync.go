@@ -27,10 +27,21 @@ import (
 	"github.com/ubuntu/ubimi/internal/vfs"
 )
 
+// Source is one upstream tree the sync mirrors. Name identifies it in logs,
+// staging paths and results; Layout selects the path grammar; HTTPURL is the
+// base the source-relative paths are appended to.
+type Source struct {
+	Name     string
+	Layout   string
+	RsyncURL string
+	HTTPURL  string
+	Include  []string
+	Exclude  []string
+}
+
 // Config controls one cdimage sync run.
 type Config struct {
-	RsyncURL    string
-	HTTPURL     string
+	Sources     []Source
 	WorkDir     string
 	Concurrency int
 	DryRun      bool
@@ -45,18 +56,13 @@ type Config struct {
 	// variables from the storage configuration.
 	SwiftEnv []string
 	// Limit and Filter are debugging aids: Limit caps the number of selected
-	// source files, Filter keeps only paths containing the substring.
+	// source files, Filter keeps only paths containing the substring. They
+	// apply globally, after per-source selection.
 	Limit  int
 	Filter string
 }
 
 func (c *Config) normalize() {
-	if c.RsyncURL == "" {
-		c.RsyncURL = "rsync://cdimage.ubuntu.com/cdimage"
-	}
-	if c.HTTPURL == "" {
-		c.HTTPURL = "https://cdimage.ubuntu.com"
-	}
 	if c.WorkDir == "" {
 		c.WorkDir = "/var/tmp/cdimage-sync"
 	}
@@ -114,14 +120,31 @@ func (ExecRunner) Run(ctx context.Context, name string, env []string, args ...st
 	return out, nil
 }
 
-// Result is the outcome of one planned target.
+// Result is the outcome of one planned target. Source is the source-relative
+// path and SourceName the configured source it came from.
 type Result struct {
-	Container string `json:"container"`
-	Object    string `json:"object"`
-	Source    string `json:"source"`
-	Kind      string `json:"kind"`
-	Status    string `json:"status"` // planned, existing, uploaded, skipped, failed, aborted
-	Error     string `json:"error,omitempty"`
+	Container  string `json:"container"`
+	Object     string `json:"object"`
+	Source     string `json:"source"`
+	SourceName string `json:"source_name,omitempty"`
+	Kind       string `json:"kind"`
+	Status     string `json:"status"` // planned, existing, uploaded, skipped, failed, aborted
+	Error      string `json:"error,omitempty"`
+}
+
+// SourceSummary reports the per-source counts of one run.
+type SourceSummary struct {
+	Name     string `json:"name"`
+	Layout   string `json:"layout"`
+	Listed   int    `json:"listed"`
+	Selected int    `json:"selected"`
+	Targets  int    `json:"targets"`
+	Planned  int    `json:"planned"`
+	Existing int    `json:"existing"`
+	Uploaded int    `json:"uploaded"`
+	Skipped  int    `json:"skipped"`
+	Failed   int    `json:"failed"`
+	Aborted  int    `json:"aborted"`
 }
 
 // Result statuses.
@@ -135,19 +158,20 @@ const (
 
 // Summary reports what one sync run did.
 type Summary struct {
-	Listed   int      `json:"listed"`
-	Selected int      `json:"selected"`
-	Targets  int      `json:"targets"`
-	Planned  int      `json:"planned"`
-	Existing int      `json:"existing"`
-	Uploaded int      `json:"uploaded"`
-	Skipped  int      `json:"skipped"`
-	Failed   int      `json:"failed"`
-	Aborted  int      `json:"aborted"`
-	DryRun   bool     `json:"dry_run"`
-	Error    string   `json:"error,omitempty"`
-	Issues   []string `json:"issues,omitempty"`
-	Results  []Result `json:"results,omitempty"`
+	Listed   int             `json:"listed"`
+	Selected int             `json:"selected"`
+	Targets  int             `json:"targets"`
+	Planned  int             `json:"planned"`
+	Existing int             `json:"existing"`
+	Uploaded int             `json:"uploaded"`
+	Skipped  int             `json:"skipped"`
+	Failed   int             `json:"failed"`
+	Aborted  int             `json:"aborted"`
+	DryRun   bool            `json:"dry_run"`
+	Error    string          `json:"error,omitempty"`
+	Issues   []string        `json:"issues,omitempty"`
+	Sources  []SourceSummary `json:"sources,omitempty"`
+	Results  []Result        `json:"results,omitempty"`
 }
 
 // Syncer runs the add-only cdimage mirror.
@@ -161,6 +185,7 @@ type Syncer struct {
 
 	downloadsMu sync.Mutex
 	downloads   map[string]*download
+	sources     map[string]Source
 }
 
 // download is one source file staged in the work directory. refs counts the
@@ -189,9 +214,11 @@ func New(cfg Config, st storage.Storage, idx *index.Index) *Syncer {
 type prepared struct {
 	targets    []Target
 	isoUnits   []isoUnit
-	sizeByPath map[string]int64
-	sumsSource map[string]string // source directory -> SHA256SUMS path
-	gpgSource  map[string]string // source directory -> SHA256SUMS.gpg path
+	sizeByKey  map[string]int64
+	serials    map[string]images.Serial
+	sumsSource map[string]SourceFile // source-qualified directory -> SHA256SUMS
+	gpgSource  map[string]SourceFile // source-qualified directory -> SHA256SUMS.gpg
+	files      map[string]SourceFile // source key -> selected file
 	translator *Translator
 }
 
@@ -206,6 +233,13 @@ type isoUnit struct {
 // Run performs one complete sync pass.
 func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 	s.Config.normalize()
+	if len(s.Config.Sources) == 0 {
+		return Summary{DryRun: s.Config.DryRun}, fmt.Errorf("no sources configured")
+	}
+	s.sources = make(map[string]Source, len(s.Config.Sources))
+	for _, src := range s.Config.Sources {
+		s.sources[src.Name] = src
+	}
 	s.downloadsMu.Lock()
 	s.downloads = make(map[string]*download)
 	s.downloadsMu.Unlock()
@@ -213,8 +247,7 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 	var issues []error
 
 	s.logger().Info("starting cdimage sync",
-		"rsync_url", s.Config.RsyncURL,
-		"http_url", s.Config.HTTPURL,
+		"sources", len(s.Config.Sources),
 		"work_dir", s.Config.WorkDir,
 		"concurrency", s.Config.Concurrency,
 		"dry_run", s.Config.DryRun,
@@ -227,23 +260,27 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 	issues = append(issues, inventoryIssues...)
 	summary.Listed = len(files)
 	selected := s.filter(Select(files))
-	summary.Selected = len(selected)
-	s.logger().Info("inventoried cdimage source", "listed", summary.Listed, "selected", summary.Selected)
+	s.logger().Info("inventoried cdimage sources", "listed", summary.Listed, "selected", len(selected))
 	summary.Issues = issueMessages(issues)
 
 	catalog, err := s.loadCatalog(ctx)
 	if err != nil {
 		return summary, err
 	}
-	// Planning resolves non-ISO serials from the listing and leaves ISO serials
-	// to the upload pass, where each ISO is read and uploaded before the next
-	// batch is staged.
+	// Planning de-duplicates primary artifacts across sources and shapes before
+	// serial assignment, then resolves non-ISO serials from the listing. ISO
+	// serials are read during the upload pass, where each ISO is uploaded before
+	// the next batch is staged.
 	s.logger().Info("resolving serials and planning targets", "files", len(selected))
 	prep, prepareIssues := s.prepare(selected, catalog)
 	issues = append(issues, prepareIssues...)
 	summary.Issues = issueMessages(issues)
+	summary.Selected = len(prep.files)
 	summary.Targets = len(prep.targets)
+	summary.Sources = s.sourceSummaries(files, prep)
 	s.logger().Info("translated cdimage targets",
+		"sources", len(s.Config.Sources),
+		"selected", summary.Selected,
 		"targets", summary.Targets,
 		"iso_units", len(prep.isoUnits),
 		"issues", len(issues),
@@ -251,10 +288,10 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 	)
 
 	if s.Config.DryRun {
-		summary.Planned = len(prep.targets)
 		for _, target := range prep.targets {
 			summary.Results = append(summary.Results, resultFor(target, "planned", nil))
 		}
+		s.countResults(&summary)
 		return summary, issuesError(issues)
 	}
 
@@ -272,20 +309,7 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 	summary.Targets = len(prep.targets)
 	summary.Issues = issueMessages(issues)
 	summary.Results = results
-	for _, result := range results {
-		switch result.Status {
-		case statusExisting:
-			summary.Existing++
-		case statusUploaded:
-			summary.Uploaded++
-		case statusSkipped:
-			summary.Skipped++
-		case statusFailed:
-			summary.Failed++
-		case statusAborted:
-			summary.Aborted++
-		}
-	}
+	s.countResults(&summary)
 	s.logger().Info("cdimage upload pass complete",
 		"existing", summary.Existing,
 		"uploaded", summary.Uploaded,
@@ -314,28 +338,53 @@ func (s *Syncer) Run(ctx context.Context) (Summary, error) {
 	return summary, nil
 }
 
-// inventory runs the rsync listing of the source tree. Malformed listing lines
-// are returned as issues so the caller can report them all while still using
-// the lines that parsed.
+// inventory runs the rsync listing of every source tree, resolves file
+// symlinks, and stamps each entry with its source identity. Malformed listing
+// lines and dangling symlinks are returned as issues so the caller can report
+// them all while still using the entries that parsed.
 func (s *Syncer) inventory(ctx context.Context) ([]SourceFile, []error, error) {
-	s.logger().Info("running rsync inventory", "url", s.Config.RsyncURL)
-	out, err := s.Runner.Output(ctx, s.Config.Rsync, "-r", "--list-only", "--no-motd", s.Config.RsyncURL)
-	if err != nil {
-		return nil, nil, fmt.Errorf("rsync inventory: %w", err)
+	var all []SourceFile
+	var issues []error
+	for order, src := range s.Config.Sources {
+		s.logger().Info("running rsync inventory", "source", src.Name, "layout", src.Layout, "url", src.RsyncURL)
+		out, err := s.Runner.Output(ctx, s.Config.Rsync, "-rl", "--list-only", "--no-motd", src.RsyncURL)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: rsync inventory: %w", src.Name, err)
+		}
+		files, parseIssues := ParseListing(bytes.NewReader(out))
+		for i, issue := range parseIssues {
+			parseIssues[i] = fmt.Errorf("%s: parse rsync inventory: %w", src.Name, issue)
+		}
+		for i := range files {
+			files[i].Source = src.Name
+			files[i].Layout = src.Layout
+			files[i].SourceOrder = order
+		}
+		files, linkIssues := ResolveLinks(files)
+		for _, issue := range linkIssues {
+			issues = append(issues, fmt.Errorf("%s: %w", src.Name, issue))
+		}
+		issues = append(issues, parseIssues...)
+		all = append(all, files...)
+		s.logger().Info("inventoried source", "source", src.Name, "listed", len(files), "issues", len(parseIssues)+len(linkIssues))
 	}
-	files, issues := ParseListing(bytes.NewReader(out))
-	for i, issue := range issues {
-		issues[i] = fmt.Errorf("parse rsync inventory: %w", issue)
-	}
-	return files, issues, nil
+	return all, issues, nil
 }
 
-// filter applies the optional include/exclude globs and debugging limits on
-// top of the built-in released-only selection.
+// filter applies the per-source and global include/exclude globs and debugging
+// limits on top of the built-in released-only selection. The limit applies
+// globally, after every source has been selected.
 func (s *Syncer) filter(files []SourceFile) []SourceFile {
 	out := make([]SourceFile, 0, len(files))
 	for _, file := range files {
+		src := s.sources[file.Source]
 		if s.Config.Filter != "" && !strings.Contains(file.Path, s.Config.Filter) {
+			continue
+		}
+		if len(src.Include) > 0 && !matchAny(src.Include, file.Path) {
+			continue
+		}
+		if matchAny(src.Exclude, file.Path) {
 			continue
 		}
 		if len(s.Config.Include) > 0 && !matchAny(s.Config.Include, file.Path) {
@@ -391,31 +440,39 @@ func (s *Syncer) catalogFromTargets(context.Context) (*images.Catalog, error) {
 	return images.NewCatalog(nil), nil
 }
 
-// prepare resolves serials and translates the selected source files. Files
-// that cannot be translated are reported as issues and skipped; the remaining
-// files are still planned.
+// prepare resolves serials and translates the selected source files. Primary
+// artifacts are de-duplicated across sources and path shapes before serial
+// assignment. Files that cannot be translated are reported as issues and
+// skipped; the remaining files are still planned.
 func (s *Syncer) prepare(files []SourceFile, catalog *images.Catalog) (prepared, []error) {
 	translator := NewTranslator(catalog)
+	translator.logger = s.logger()
 	translator.Learn(files)
+	files = translator.Deduplicate(files)
 	p := prepared{
-		sizeByPath: make(map[string]int64),
-		sumsSource: make(map[string]string),
-		gpgSource:  make(map[string]string),
+		sizeByKey:  make(map[string]int64),
+		serials:    make(map[string]images.Serial),
+		sumsSource: make(map[string]SourceFile),
+		gpgSource:  make(map[string]SourceFile),
+		files:      make(map[string]SourceFile),
 		translator: translator,
 	}
 	var issues []error
 	for _, file := range files {
-		p.sizeByPath[file.Path] = file.Size
+		p.sizeByKey[file.key()] = file.Size
+		p.files[file.key()] = file
+		dir := sourceKey(file.Source, dirName(file.Path))
 		switch baseName(file.Path) {
 		case "SHA256SUMS":
-			p.sumsSource[dirName(file.Path)] = file.Path
+			p.sumsSource[dir] = file
 		case "SHA256SUMS.gpg":
-			p.gpgSource[dirName(file.Path)] = file.Path
+			p.gpgSource[dir] = file
 		}
 	}
 
 	serials, errs := translator.MTimeSerials(files)
 	issues = append(issues, errs...)
+	p.serials = serials
 
 	if s.Config.DryRun {
 		// Dry-run must not download, so it reports the best-effort mtime plan
@@ -440,16 +497,16 @@ func (s *Syncer) prepare(files []SourceFile, catalog *images.Catalog) (prepared,
 			// Plan reports translation issues for whatever stays in planFiles.
 			continue
 		}
-		units[file.Path] = &isoUnit{primary: file}
-		isoOrder = append(isoOrder, file.Path)
+		units[file.key()] = &isoUnit{primary: file}
+		isoOrder = append(isoOrder, file.key())
 	}
 
 	planFiles := make([]SourceFile, 0, len(files))
 	for _, file := range files {
-		if _, ok := units[file.Path]; ok {
+		if _, ok := units[file.key()]; ok {
 			continue
 		}
-		if base, companion := translator.companionBase(file.Path); companion {
+		if base, companion := translator.companionBase(file); companion {
 			if u, ok := units[base]; ok {
 				u.companions = append(u.companions, file)
 				continue
@@ -461,14 +518,80 @@ func (s *Syncer) prepare(files []SourceFile, catalog *images.Catalog) (prepared,
 	// Keep the ISO units deterministic so results and logs are reproducible.
 	sort.Strings(isoOrder)
 	p.isoUnits = make([]isoUnit, 0, len(isoOrder))
-	for _, path := range isoOrder {
-		p.isoUnits = append(p.isoUnits, *units[path])
+	for _, key := range isoOrder {
+		p.isoUnits = append(p.isoUnits, *units[key])
 	}
 
 	targets, errs := translator.Plan(planFiles, serials)
 	issues = append(issues, errs...)
 	p.targets = targets
 	return p, dedupeIssues(issues)
+}
+
+// countResults fills the aggregate and per-source status counts from the
+// results.
+func (s *Syncer) countResults(summary *Summary) {
+	bySource := make(map[string]*SourceSummary, len(summary.Sources))
+	for i := range summary.Sources {
+		bySource[summary.Sources[i].Name] = &summary.Sources[i]
+	}
+	for _, result := range summary.Results {
+		switch result.Status {
+		case statusExisting:
+			summary.Existing++
+		case statusUploaded:
+			summary.Uploaded++
+		case statusSkipped:
+			summary.Skipped++
+		case statusFailed:
+			summary.Failed++
+		case statusAborted:
+			summary.Aborted++
+		case "planned":
+			summary.Planned++
+		}
+		src := bySource[result.SourceName]
+		if src == nil {
+			continue
+		}
+		src.Targets++
+		switch result.Status {
+		case statusExisting:
+			src.Existing++
+		case statusUploaded:
+			src.Uploaded++
+		case statusSkipped:
+			src.Skipped++
+		case statusFailed:
+			src.Failed++
+		case statusAborted:
+			src.Aborted++
+		case "planned":
+			src.Planned++
+		}
+	}
+}
+
+// sourceSummaries returns the per-source listed/selected/target counts in
+// configured order.
+func (s *Syncer) sourceSummaries(files []SourceFile, p prepared) []SourceSummary {
+	summaries := make([]SourceSummary, len(s.Config.Sources))
+	index := make(map[string]*SourceSummary, len(summaries))
+	for i, src := range s.Config.Sources {
+		summaries[i] = SourceSummary{Name: src.Name, Layout: src.Layout}
+		index[src.Name] = &summaries[i]
+	}
+	for _, file := range files {
+		if src := index[file.Source]; src != nil {
+			src.Listed++
+		}
+	}
+	for _, file := range p.files {
+		if src := index[file.Source]; src != nil {
+			src.Selected++
+		}
+	}
+	return summaries
 }
 
 // dedupeIssues drops repeated messages while preserving their order. Serial
@@ -544,17 +667,19 @@ func abortedISOUnitResults(unit isoUnit, err error) []Result {
 		reason = err.Error()
 	}
 	results := []Result{{
-		Source: unit.primary.Path,
-		Kind:   KindArtifact.String(),
-		Status: statusAborted,
-		Error:  reason,
+		Source:     unit.primary.Path,
+		SourceName: unit.primary.Source,
+		Kind:       KindArtifact.String(),
+		Status:     statusAborted,
+		Error:      reason,
 	}}
 	for _, file := range unit.companions {
 		results = append(results, Result{
-			Source: file.Path,
-			Kind:   KindCompanion.String(),
-			Status: statusAborted,
-			Error:  reason,
+			Source:     file.Path,
+			SourceName: file.Source,
+			Kind:       KindCompanion.String(),
+			Status:     statusAborted,
+			Error:      reason,
 		})
 	}
 	return results
@@ -575,7 +700,7 @@ func (s *Syncer) execute(ctx context.Context, p prepared) []Result {
 		switch target.Kind {
 		case KindArtifact:
 			artifacts = append(artifacts, i)
-			artifactBySource[target.Source] = i
+			artifactBySource[sourceKey(target.SourceName, target.Source)] = i
 			artifactByObject[objectKey(target.Container, target.Object)] = i
 		case KindCompanion, KindChecksum:
 			dependents = append(dependents, i)
@@ -607,6 +732,7 @@ func (s *Syncer) execute(ctx context.Context, p prepared) []Result {
 						"container", target.Container,
 						"object", target.Object,
 						"source", target.Source,
+						"source_name", target.SourceName,
 						"err", err,
 					)
 				}
@@ -635,7 +761,8 @@ func (s *Syncer) execute(ctx context.Context, p prepared) []Result {
 // accompanies is present. An image that failed to upload, or that was never
 // planned, must not leave orphan companions behind.
 func (s *Syncer) applyCompanion(ctx context.Context, p prepared, results []Result, artifactBySource map[string]int, target Target) (string, error) {
-	base, ok := p.translator.companionBase(target.Source)
+	file := SourceFile{Source: target.SourceName, Layout: target.Layout, Path: target.Source}
+	base, ok := p.translator.companionBase(file)
 	if !ok {
 		err := fmt.Errorf("%s: no primary image resolved", target.Source)
 		s.logSkippedCompanion(target, "", err.Error())
@@ -657,7 +784,11 @@ func (s *Syncer) applyCompanion(ctx context.Context, p prepared, results []Resul
 	// The image may exist even when its source was not part of this plan (for
 	// example when another source produced the same canonical object). The
 	// store is authoritative.
-	primary, err := p.translator.Translate(SourceFile{Path: base}, SourceMeta{Serial: target.Serial})
+	baseFile, ok := p.files[base]
+	if !ok {
+		baseFile = SourceFile{Source: target.SourceName, Layout: target.Layout, Path: basePathFromKey(base)}
+	}
+	primary, err := p.translator.Translate(baseFile, SourceMeta{Serial: target.Serial})
 	if err != nil {
 		s.logSkippedCompanion(target, base, err.Error())
 		return statusSkipped, err
@@ -674,12 +805,22 @@ func (s *Syncer) applyCompanion(ctx context.Context, p prepared, results []Resul
 	return s.apply(ctx, p, target)
 }
 
+// basePathFromKey recovers the path from a source key when the base file is
+// not part of the current plan.
+func basePathFromKey(key string) string {
+	if i := strings.IndexByte(key, '\x00'); i >= 0 {
+		return key[i+1:]
+	}
+	return key
+}
+
 // logSkippedCompanion records why a companion was not uploaded.
 func (s *Syncer) logSkippedCompanion(target Target, primary, reason string) {
 	s.logger().Warn("skipping companion of unavailable image",
 		"container", target.Container,
 		"object", target.Object,
 		"source", target.Source,
+		"source_name", target.SourceName,
 		"primary", primary,
 		"reason", reason,
 	)
@@ -729,6 +870,7 @@ func (s *Syncer) logSkippedChecksum(target Target, image, reason string) {
 		"container", target.Container,
 		"object", target.Object,
 		"source", target.Source,
+		"source_name", target.SourceName,
 		"image", image,
 		"reason", reason,
 	)
@@ -793,8 +935,8 @@ func (s *Syncer) applyISOUnit(ctx context.Context, p prepared, unit isoUnit) ([]
 	if ctx.Err() != nil {
 		return abortedISOUnitResults(unit, ctx.Err()), nil, nil
 	}
-	s.logger().Info("downloading ISO for serial and upload", "path", unit.primary.Path, "size", unit.primary.Size)
-	local, err := s.download(ctx, unit.primary.Path)
+	s.logger().Info("downloading ISO for serial and upload", "source", unit.primary.Source, "path", unit.primary.Path, "size", unit.primary.Size)
+	local, err := s.download(ctx, unit.primary.Source, unit.primary.Path)
 	if err != nil {
 		if aborted(ctx, err) {
 			return abortedISOUnitResults(unit, err), nil, nil
@@ -803,15 +945,27 @@ func (s *Syncer) applyISOUnit(ctx context.Context, p prepared, unit isoUnit) ([]
 	}
 	serial, err := s.readISOSerial(ctx, unit.primary, local)
 	if err != nil {
-		s.release(unit.primary.Path)
-		if aborted(ctx, err) {
-			return abortedISOUnitResults(unit, err), nil, nil
+		// Many historical images have no usable .disk/info. Fall back to the
+		// precomputed mtime serial rather than dropping the artifact.
+		fallback, ok := p.serials[unit.primary.key()]
+		if !ok || fallback.IsZero() {
+			s.release(unit.primary.Source, unit.primary.Path)
+			if aborted(ctx, err) {
+				return abortedISOUnitResults(unit, err), nil, nil
+			}
+			return nil, nil, []error{err}
 		}
-		return nil, nil, []error{err}
+		s.logger().Warn("falling back to mtime serial for ISO",
+			"source", unit.primary.Source,
+			"path", unit.primary.Path,
+			"serial", fallback.String(),
+			"err", err,
+		)
+		serial = fallback
 	}
 	primary, err := p.translator.Translate(unit.primary, SourceMeta{Serial: serial})
 	if err != nil {
-		s.release(unit.primary.Path)
+		s.release(unit.primary.Source, unit.primary.Path)
 		return nil, nil, []error{err}
 	}
 
@@ -827,6 +981,7 @@ func (s *Syncer) applyISOUnit(ctx context.Context, p prepared, unit isoUnit) ([]
 				"container", target.Container,
 				"object", target.Object,
 				"source", target.Source,
+				"source_name", target.SourceName,
 				"err", err,
 			)
 		}
@@ -835,7 +990,7 @@ func (s *Syncer) applyISOUnit(ctx context.Context, p prepared, unit isoUnit) ([]
 	// Upload the ISO first and release its staging copy immediately. The
 	// companion and checksum targets below only need the resolved serial.
 	status, err := s.applyLocal(ctx, p, primary, local)
-	s.release(unit.primary.Path)
+	s.release(unit.primary.Source, unit.primary.Path)
 	record(primary, status, err)
 
 	// Companions are only meaningful next to a present image. If the ISO did
@@ -884,13 +1039,13 @@ func checksumTargetsFor(artifact Target, p prepared) []Target {
 	if artifact.Kind != KindArtifact {
 		return nil
 	}
-	dir := dirName(artifact.Source)
+	dir := sourceKey(artifact.SourceName, dirName(artifact.Source))
 	var targets []Target
 	if source, ok := p.sumsSource[dir]; ok {
-		targets = append(targets, checksumTarget(artifact, source, ".sha256"))
+		targets = append(targets, checksumTarget(artifact, source.Path, ".sha256"))
 	}
 	if source, ok := p.gpgSource[dir]; ok {
-		targets = append(targets, checksumTarget(artifact, source, ".sha256.gpg"))
+		targets = append(targets, checksumTarget(artifact, source.Path, ".sha256.gpg"))
 	}
 	return targets
 }
@@ -903,11 +1058,11 @@ func (s *Syncer) apply(ctx context.Context, p prepared, target Target) (string, 
 		return "existing", nil
 	}
 
-	local, err := s.download(ctx, target.Source)
+	local, err := s.download(ctx, target.SourceName, target.Source)
 	if err != nil {
 		return "failed", err
 	}
-	defer s.release(target.Source)
+	defer s.release(target.SourceName, target.Source)
 	return s.applyLocal(ctx, p, target, local)
 }
 
@@ -939,7 +1094,7 @@ func (s *Syncer) targetExists(ctx context.Context, target Target) (bool, error) 
 // validate checks size and, where the source SHA256SUMS lists the file, its
 // digest. Files absent from SHA256SUMS (optional companions) are not errors.
 func (s *Syncer) validate(ctx context.Context, p prepared, target Target, local string) error {
-	if size, ok := p.sizeByPath[target.Source]; ok {
+	if size, ok := p.sizeByKey[sourceKey(target.SourceName, target.Source)]; ok {
 		info, err := os.Stat(local)
 		if err != nil {
 			return err
@@ -951,12 +1106,12 @@ func (s *Syncer) validate(ctx context.Context, p prepared, target Target, local 
 	if target.Kind == KindChecksum {
 		return nil
 	}
-	dir := dirName(target.Source)
-	sumsPath, ok := p.sumsSource[dir]
+	dir := sourceKey(target.SourceName, dirName(target.Source))
+	sumsSource, ok := p.sumsSource[dir]
 	if !ok {
 		return nil
 	}
-	sums, err := s.parseSums(ctx, sumsPath)
+	sums, err := s.parseSums(ctx, sumsSource.Source, sumsSource.Path)
 	if err != nil {
 		return err
 	}
@@ -974,12 +1129,12 @@ func (s *Syncer) validate(ctx context.Context, p prepared, target Target, local 
 	return nil
 }
 
-func (s *Syncer) parseSums(ctx context.Context, source string) (map[string]string, error) {
-	local, err := s.download(ctx, source)
+func (s *Syncer) parseSums(ctx context.Context, sourceName, source string) (map[string]string, error) {
+	local, err := s.download(ctx, sourceName, source)
 	if err != nil {
 		return nil, err
 	}
-	defer s.release(source)
+	defer s.release(sourceName, source)
 	data, err := os.ReadFile(local)
 	if err != nil {
 		return nil, err
@@ -994,7 +1149,7 @@ func (s *Syncer) parseSums(ctx context.Context, source string) (map[string]strin
 func (s *Syncer) upload(ctx context.Context, target Target, local string) error {
 	args := []string{"upload", target.Container, local, "--object-name", target.Object}
 	args = append(args, s.Config.SwiftArgs...)
-	s.logger().Info("uploading object", "container", target.Container, "object", target.Object, "source", target.Source)
+	s.logger().Info("uploading object", "container", target.Container, "object", target.Object, "source", target.Source, "source_name", target.SourceName)
 	start := time.Now()
 	out, err := s.Runner.Run(ctx, s.Config.Swift, s.Config.SwiftEnv, args...)
 	s.logger().Info("swift command output",
@@ -1016,31 +1171,34 @@ func (s *Syncer) upload(ctx context.Context, target Target, local string) error 
 // download stages a source path in the work directory and returns the local
 // path. Concurrent callers share one transfer; each must release the source
 // when done so the staging copy is removed as soon as the last user finishes.
-func (s *Syncer) download(ctx context.Context, source string) (string, error) {
+// The download cache is keyed by source identity so equal relative paths from
+// different sources cannot collide.
+func (s *Syncer) download(ctx context.Context, sourceName, source string) (string, error) {
 	if !fs.ValidPath(source) {
 		return "", fmt.Errorf("invalid source path %q", source)
 	}
+	key := sourceKey(sourceName, source)
 
 	s.downloadsMu.Lock()
 	if s.downloads == nil {
 		s.downloads = make(map[string]*download)
 	}
-	d := s.downloads[source]
+	d := s.downloads[key]
 	if d == nil {
 		d = &download{}
-		s.downloads[source] = d
+		s.downloads[key] = d
 	}
 	d.refs++
 	s.downloadsMu.Unlock()
 
 	d.mu.Lock()
 	if d.path == "" && d.err == nil {
-		d.path, d.err = s.fetch(ctx, source)
+		d.path, d.err = s.fetch(ctx, sourceName, source)
 	}
 	local, err := d.path, d.err
 	d.mu.Unlock()
 	if err != nil {
-		s.release(source)
+		s.release(sourceName, source)
 		return "", err
 	}
 	return local, nil
@@ -1048,10 +1206,11 @@ func (s *Syncer) download(ctx context.Context, source string) (string, error) {
 
 // release drops one reference to a staged source. The last reference removes
 // the file from the work directory.
-func (s *Syncer) release(source string) {
+func (s *Syncer) release(sourceName, source string) {
+	key := sourceKey(sourceName, source)
 	s.downloadsMu.Lock()
 	defer s.downloadsMu.Unlock()
-	d := s.downloads[source]
+	d := s.downloads[key]
 	if d == nil {
 		return
 	}
@@ -1059,10 +1218,10 @@ func (s *Syncer) release(source string) {
 	if d.refs > 0 {
 		return
 	}
-	delete(s.downloads, source)
+	delete(s.downloads, key)
 	if d.path != "" {
 		if err := os.Remove(d.path); err != nil && !os.IsNotExist(err) {
-			s.logger().Warn("remove staged source", "source", source, "err", err)
+			s.logger().Warn("remove staged source", "source", source, "source_name", sourceName, "err", err)
 		}
 	}
 }
@@ -1070,16 +1229,24 @@ func (s *Syncer) release(source string) {
 // fetch transfers one source file over HTTP into the work directory. It is
 // only called while the download entry is locked, so a source is transferred
 // at most once per run even when several targets need it.
-func (s *Syncer) fetch(ctx context.Context, source string) (string, error) {
-	local := filepath.Join(s.Config.WorkDir, "downloads", filepath.FromSlash(source))
+func (s *Syncer) fetch(ctx context.Context, sourceName, source string) (string, error) {
+	dir := filepath.Join(s.Config.WorkDir, "downloads")
+	if sourceName != "" {
+		dir = filepath.Join(dir, sourceName)
+	}
+	local := filepath.Join(dir, filepath.FromSlash(source))
 	start := time.Now()
-	s.logger().Info("downloading source", "source", source)
+	s.logger().Info("downloading source", "source", source, "source_name", sourceName)
 	if err := os.MkdirAll(filepath.Dir(local), 0o755); err != nil {
 		return "", err
 	}
-	base, err := url.Parse(strings.TrimRight(s.Config.HTTPURL, "/"))
+	src, ok := s.sources[sourceName]
+	if !ok {
+		return "", fmt.Errorf("unknown source %q", sourceName)
+	}
+	base, err := url.Parse(strings.TrimRight(src.HTTPURL, "/"))
 	if err != nil || !base.IsAbs() {
-		return "", fmt.Errorf("invalid http_url %q", s.Config.HTTPURL)
+		return "", fmt.Errorf("invalid http_url %q for source %q", src.HTTPURL, sourceName)
 	}
 	u := *base
 	u.Path = strings.TrimRight(u.Path, "/") + "/" + escapePath(source)
@@ -1114,6 +1281,7 @@ func (s *Syncer) fetch(ctx context.Context, source string) (string, error) {
 	}
 	s.logger().Info("downloaded source",
 		"source", source,
+		"source_name", sourceName,
 		"bytes", size,
 		"duration", time.Since(start),
 	)
@@ -1145,10 +1313,24 @@ func (s *Syncer) verify(ctx context.Context, p prepared, results []Result) error
 	if err := s.Index.Refresh(ctx, s.Storage); err != nil {
 		return fmt.Errorf("refresh index after upload: %w", err)
 	}
-	view := vfs.NewCatalog(s.Index).View(ctx, s.Storage, vfs.LayoutCDImage)
+	catalog := vfs.NewCatalog(s.Index)
+	views := make(map[string]*vfs.View)
+	viewFor := func(layout string) *vfs.View {
+		if v, ok := views[layout]; ok {
+			return v
+		}
+		v := catalog.View(ctx, s.Storage, targetLayout(layout))
+		views[layout] = v
+		return v
+	}
 
+	type checksumDir struct {
+		layout     string
+		sourceName string
+		dir        string
+	}
 	var errs []error
-	checksums := make(map[string][]Target)
+	checksums := make(map[checksumDir][]Target)
 	for i, target := range p.targets {
 		if results[i].Status != statusExisting && results[i].Status != statusUploaded {
 			continue
@@ -1158,10 +1340,11 @@ func (s *Syncer) verify(ctx context.Context, p prepared, results []Result) error
 			continue
 		}
 		if target.Kind == KindChecksum {
-			dir := dirName(target.Source)
-			checksums[dir] = append(checksums[dir], target)
+			key := checksumDir{layout: target.Layout, sourceName: target.SourceName, dir: dirName(target.Source)}
+			checksums[key] = append(checksums[key], target)
 			continue
 		}
+		view := viewFor(target.Layout)
 		resolution, ok := view.ResolvePath(target.Source)
 		if !ok || resolution.IsLink() || len(resolution.Entries) > 0 {
 			errs = append(errs, fmt.Errorf("%s: no canonical object after upload", target.Source))
@@ -1171,7 +1354,8 @@ func (s *Syncer) verify(ctx context.Context, p prepared, results []Result) error
 			errs = append(errs, fmt.Errorf("%s resolves to %s/%s, want %s/%s", target.Source, resolution.Container, resolution.Object.Name, target.Container, target.Object))
 		}
 	}
-	for dir, targets := range checksums {
+	for key, targets := range checksums {
+		view := viewFor(key.layout)
 		for _, name := range []string{"SHA256SUMS", "SHA256SUMS.gpg"} {
 			suffix := ".sha256"
 			if name == "SHA256SUMS.gpg" {
@@ -1187,7 +1371,7 @@ func (s *Syncer) verify(ctx context.Context, p prepared, results []Result) error
 				continue
 			}
 			newest := newestTarget(candidates)
-			source := folderChecksumPath(dir, name)
+			source := folderChecksumPath(key.layout, key.dir, name)
 			resolution, ok := view.ResolvePath(source)
 			if !ok || resolution.IsLink() || len(resolution.Entries) > 0 {
 				errs = append(errs, fmt.Errorf("%s: no synthetic checksum alias after upload", source))
@@ -1221,22 +1405,41 @@ func newerTarget(a, b Target) bool {
 	return a.Serial.Compare(b.Serial) > 0
 }
 
-func folderChecksumPath(dir, name string) string {
-	parts := strings.Split(dir, "/")
-	if len(parts) == 4 && parts[0] == "ubuntu-core" && parts[2] == "stable" {
-		parts[3] = "current"
-		dir = strings.Join(parts, "/")
+// targetLayout maps a source layout onto the vfs layout that verifies it.
+func targetLayout(layout string) vfs.Layout {
+	switch layout {
+	case layoutReleases:
+		return vfs.LayoutReleases
+	case layoutOldReleases:
+		return vfs.LayoutOldReleases
+	default:
+		return vfs.LayoutCDImage
+	}
+}
+
+// folderChecksumPath returns the virtual folder-level checksum path for a
+// source directory. Only the cdimage tree aliases a dated ubuntu-core build
+// directory to its "current" name; the other layouts keep the source directory
+// unchanged.
+func folderChecksumPath(layout, dir, name string) string {
+	if layout == "" || layout == layoutCDImage {
+		parts := strings.Split(dir, "/")
+		if len(parts) == 4 && parts[0] == "ubuntu-core" && parts[2] == "stable" {
+			parts[3] = "current"
+			dir = strings.Join(parts, "/")
+		}
 	}
 	return dir + "/" + name
 }
 
 func resultFor(target Target, status string, err error) Result {
 	result := Result{
-		Container: target.Container,
-		Object:    target.Object,
-		Source:    target.Source,
-		Kind:      target.Kind.String(),
-		Status:    status,
+		Container:  target.Container,
+		Object:     target.Object,
+		Source:     target.Source,
+		SourceName: target.SourceName,
+		Kind:       target.Kind.String(),
+		Status:     status,
 	}
 	if err != nil {
 		result.Error = err.Error()

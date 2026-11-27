@@ -21,6 +21,14 @@ func testCatalog(t *testing.T) *images.Catalog {
 		"noble 24.04/ubuntu-server/ubuntu-server_live_24.04_amd64_20240423.iso",
 		"resolute 26.04/ubuntu-server/ubuntu-server_live_26.04_amd64_20260418.iso",
 		"resolute 26.04/ubuntu-wsl/ubuntu-wsl_26.04_amd64_20260418.wsl",
+		"jammy 22.04.5/ubuntu-server/ubuntu-server_live_22.04.5_amd64_20240423.iso",
+		"trusty 14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64_20190307.iso",
+		"maverick 10.10/kubuntu/kubuntu_desktop_10.10_amd64_20101010.iso",
+		"maverick 10.10-beta/kubuntu/kubuntu_desktop_10.10-beta_amd64_20101010.iso",
+		"jaunty 9.04/ubuntustudio/ubuntustudio_alternate_9.04_amd64_20090423.iso",
+		"disco 19.04/lubuntu/lubuntu_desktop_19.04_amd64_20190418.iso",
+		"gutsy 7.10/ubuntu/ubuntu_alternate_7.10_hppa_20071018.iso",
+		"dapper 6.06.1/ubuntu-server/ubuntu-server_6.06.1_sparc_20060810.iso",
 	}
 	var parsed []images.Object
 	for _, entry := range objects {
@@ -45,6 +53,108 @@ func serial(t *testing.T, s string) images.Serial {
 
 func source(path string, mtime time.Time) SourceFile {
 	return SourceFile{Path: path, Size: 1, MTime: mtime}
+}
+
+func sourceFrom(layout, name, path string, mtime time.Time) SourceFile {
+	return SourceFile{Source: name, Layout: layout, Path: path, Size: 1, MTime: mtime}
+}
+
+// TestTranslateSourceShapes covers every source path grammar: releases,
+// historical old-releases product and official shapes, server/WSL products,
+// milestones and historic ports architectures.
+func TestTranslateSourceShapes(t *testing.T) {
+	tr := NewTranslator(testCatalog(t))
+	at := time.Date(2026, 4, 23, 12, 0, 0, 0, time.UTC)
+	ser := serial(t, "20260423.1")
+	cases := []struct {
+		layout string
+		path   string
+		want   Target
+	}{
+		{
+			layoutReleases, "noble/ubuntu-24.04.5-desktop-amd64.iso",
+			Target{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso", Product: "ubuntu", Release: "24.04.5"},
+		},
+		{
+			layoutReleases, "jammy/ubuntu-22.04.5-live-server-amd64.iso",
+			Target{Container: "jammy", Object: "22.04.5/ubuntu-server/ubuntu-server_live_22.04.5_amd64_20260423-1.iso", Product: "ubuntu-server", Release: "22.04.5"},
+		},
+		{
+			layoutReleases, "resolute/ubuntu-26.04-wsl-amd64.wsl",
+			Target{Container: "resolute", Object: "26.04/ubuntu-wsl/ubuntu-wsl_26.04_amd64_20260423-1.wsl", Product: "ubuntu-wsl", Release: "26.04"},
+		},
+		{
+			layoutOldReleases, "trusty/ubuntu-14.04.6-desktop-amd64.iso",
+			Target{Container: "trusty", Object: "14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64_20260423-1.iso", Product: "ubuntu", Release: "14.04.6"},
+		},
+		{
+			layoutOldReleases, "kubuntu/10.10/kubuntu-10.10-beta-desktop-amd64.iso",
+			Target{Container: "maverick", Object: "10.10-beta/kubuntu/kubuntu_desktop_10.10-beta_amd64_20260423-1.iso", Product: "kubuntu", Release: "10.10-beta"},
+		},
+		{
+			layoutOldReleases, "ubuntustudio/jaunty/release/ubuntustudio-9.04-alternate-amd64.iso",
+			Target{Container: "jaunty", Object: "9.04/ubuntustudio/ubuntustudio_alternate_9.04_amd64_20260423-1.iso", Product: "ubuntustudio", Release: "9.04"},
+		},
+		{
+			layoutOldReleases, "lubuntu/releases/disco/release/lubuntu-19.04-desktop-amd64.iso",
+			Target{Container: "disco", Object: "19.04/lubuntu/lubuntu_desktop_19.04_amd64_20260423-1.iso", Product: "lubuntu", Release: "19.04"},
+		},
+		{
+			layoutOldReleases, "kubuntu/ports/releases/jaunty/release/kubuntu-9.04-alternate-hppa.iso",
+			Target{Container: "jaunty", Object: "9.04/kubuntu/kubuntu_alternate_9.04_hppa_20260423-1.iso", Product: "kubuntu", Release: "9.04"},
+		},
+		{
+			layoutOldReleases, "releases/jaunty/release/ubuntu-9.04-dvd-amd64.iso",
+			Target{Container: "jaunty", Object: "9.04/ubuntu/ubuntu_dvd_9.04_amd64_20260423-1.iso", Product: "ubuntu", Release: "9.04"},
+		},
+		{
+			layoutOldReleases, "ports/releases/gutsy/release/ubuntu-7.10-alternate-hppa.iso",
+			Target{Container: "gutsy", Object: "7.10/ubuntu/ubuntu_alternate_7.10_hppa_20260423-1.iso", Product: "ubuntu", Release: "7.10"},
+		},
+		{
+			layoutOldReleases, "maverick/ubuntu-10.10-netbook-armel+dove.img",
+			Target{Container: "maverick", Object: "10.10/ubuntu/ubuntu_netbook_10.10_armel+dove_20260423-1.img", Product: "ubuntu", Release: "10.10"},
+		},
+		{
+			layoutOldReleases, "dapper/ubuntu-6.06.1-server-sparc.iso",
+			Target{Container: "dapper", Object: "6.06.1/ubuntu-server/ubuntu-server_6.06.1_sparc_20260423-1.iso", Product: "ubuntu-server", Release: "6.06.1"},
+		},
+		{
+			layoutOldReleases, "jaunty/ubuntu-9.04-mid-lpia.img",
+			Target{Container: "jaunty", Object: "9.04/ubuntu/ubuntu_mid_9.04_lpia_20260423-1.img", Product: "ubuntu", Release: "9.04"},
+		},
+		{
+			layoutOldReleases, "ubuntu-server/trusty/ubuntu-14.04-server-amd64.iso",
+			Target{Container: "trusty", Object: "14.04/ubuntu-server/ubuntu-server_14.04_amd64_20260423-1.iso", Product: "ubuntu-server", Release: "14.04"},
+		},
+		{
+			layoutOldReleases, "ubuntu-server/trusty/ubuntu-server-14.04-server-amd64.iso",
+			Target{Container: "trusty", Object: "14.04/ubuntu-server/ubuntu-server_14.04_amd64_20260423-1.iso", Product: "ubuntu-server", Release: "14.04"},
+		},
+		{
+			layoutOldReleases, "trusty/ubuntu-14.04.6-desktop-amd64.iso.manifest",
+			Target{Container: "trusty", Object: "14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64_20260423-1.iso.manifest", Kind: KindCompanion, Product: "ubuntu", Release: "14.04.6"},
+		},
+	}
+	for _, tc := range cases {
+		file := sourceFrom(tc.layout, "src", tc.path, at)
+		got, err := tr.Translate(file, SourceMeta{Serial: ser})
+		if err != nil {
+			t.Errorf("%s %q: %v", tc.layout, tc.path, err)
+			continue
+		}
+		tc.want.Source = tc.path
+		tc.want.SourceName = "src"
+		tc.want.Layout = tc.layout
+		tc.want.Kind = KindArtifact
+		if tc.path == "trusty/ubuntu-14.04.6-desktop-amd64.iso.manifest" {
+			tc.want.Kind = KindCompanion
+		}
+		tc.want.Serial = ser
+		if got != tc.want {
+			t.Errorf("%s %q = %+v; want %+v", tc.layout, tc.path, got, tc.want)
+		}
+	}
 }
 
 func TestTranslate(t *testing.T) {
@@ -301,6 +411,75 @@ func TestPlanNetbootChecksums(t *testing.T) {
 	}
 	if targets[1].Object != targets[0].Object+".sha256" || targets[1].Kind != KindChecksum {
 		t.Errorf("checksum target = %+v", targets[1])
+	}
+}
+
+func TestDeduplicate(t *testing.T) {
+	tr := NewTranslator(testCatalog(t))
+	at := time.Date(2026, 4, 23, 12, 0, 0, 0, time.UTC)
+	isoA := sourceFrom(layoutOldReleases, "a", "trusty/ubuntu-14.04.6-desktop-amd64.iso", at)
+	isoB := sourceFrom(layoutCDImage, "b", "ubuntu/releases/trusty/release/ubuntu-14.04.6-desktop-amd64.iso", at)
+	isoB.SourceOrder = 1
+	manifestA := sourceFrom(layoutOldReleases, "a", "trusty/ubuntu-14.04.6-desktop-amd64.iso.manifest", at)
+	manifestB := sourceFrom(layoutCDImage, "b", "ubuntu/releases/trusty/release/ubuntu-14.04.6-desktop-amd64.iso.manifest", at)
+	manifestB.SourceOrder = 1
+	orphan := sourceFrom(layoutOldReleases, "a", "trusty/ubuntu-14.04.6-server-amd64.manifest", at)
+	files := []SourceFile{isoA, isoB, manifestA, manifestB, orphan}
+	tr.Learn(files)
+
+	got := tr.Deduplicate(files)
+	keys := make(map[string]bool)
+	for _, file := range got {
+		keys[file.key()] = true
+	}
+	if !keys[isoA.key()] || !keys[manifestA.key()] {
+		t.Errorf("Deduplicate = %v; want the first source's artifact and companion", keys)
+	}
+	if keys[isoB.key()] || keys[manifestB.key()] {
+		t.Errorf("Deduplicate kept a duplicate artifact or its companion: %v", keys)
+	}
+	if keys[orphan.key()] {
+		t.Errorf("Deduplicate kept an orphan companion: %v", keys)
+	}
+
+	ser := serial(t, "20260423.1")
+	targets, issues := tr.Plan(files, map[string]images.Serial{isoA.key(): ser})
+	if len(issues) > 0 {
+		t.Fatalf("Plan: %v", issues)
+	}
+	var objects []string
+	for _, target := range targets {
+		objects = append(objects, target.Object)
+	}
+	want := []string{
+		"14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64_20260423-1.iso",
+		"14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64_20260423-1.iso.manifest",
+	}
+	if strings.Join(objects, ",") != strings.Join(want, ",") {
+		t.Errorf("Plan objects = %v; want %v", objects, want)
+	}
+}
+
+func TestRepresentativeOrdering(t *testing.T) {
+	regular := SourceFile{Source: "a", Path: "x/foo.iso", SourceOrder: 0}
+	link := SourceFile{Source: "a", Path: "y/foo.iso", SourceOrder: 0, IsLink: true, LinkResolved: true}
+	withSums := SourceFile{Source: "b", Path: "z/foo.iso", SourceOrder: 0}
+	noSums := SourceFile{Source: "c", Path: "w/foo.iso", SourceOrder: 0}
+	sums := map[string]bool{sourceKey("b", "z"): true}
+
+	cases := []struct {
+		a, b SourceFile
+		want int
+	}{
+		{SourceFile{Source: "a", SourceOrder: 0}, SourceFile{Source: "b", SourceOrder: 1}, -1},
+		{withSums, noSums, -1},
+		{regular, link, -1},
+		{SourceFile{Source: "a", Path: "a.iso"}, SourceFile{Source: "a", Path: "b.iso"}, -1},
+	}
+	for _, tc := range cases {
+		if got := compareRepresentative(tc.a, tc.b, sums); got != tc.want {
+			t.Errorf("compareRepresentative(%+v, %+v) = %d; want %d", tc.a, tc.b, got, tc.want)
+		}
 	}
 }
 

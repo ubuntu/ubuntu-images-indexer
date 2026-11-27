@@ -1,6 +1,7 @@
-// Command cdimage-sync mirrors released cdimage.ubuntu.com artifacts into the
-// canonical images tree ubimi serves. It is a one-shot, add-only sync: it never
-// deletes or replaces an existing canonical object.
+// Command cdimage-sync mirrors released Ubuntu source trees (cdimage,
+// releases and the historical old-releases archive) into the canonical images
+// tree ubimi serves. It is a one-shot, add-only sync: it never deletes or
+// replaces an existing canonical object.
 package main
 
 import (
@@ -11,6 +12,8 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/ubuntu/ubimi/internal/config"
@@ -33,6 +36,7 @@ func run() int {
 	verify := fs.Bool("verify", false, "verify every source path through the vfs after upload")
 	limit := fs.Int("limit", 0, "debugging: process at most this many selected source files")
 	filter := fs.String("filter", "", "debugging: only process source paths containing this substring")
+	sourceNames := fs.String("source", "", "comma-separated configured source names to sync (default: all)")
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		return 2
 	}
@@ -49,9 +53,13 @@ func run() int {
 
 	set := make(map[string]bool)
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	sources, err := selectSources(cfg.CDImageSync.Sources, *sourceNames)
+	if err != nil {
+		slog.Error("select sources", "err", err)
+		return 2
+	}
 	syncCfg := cdimage.Config{
-		RsyncURL:    cfg.CDImageSync.RsyncURL,
-		HTTPURL:     cfg.CDImageSync.HTTPURL,
+		Sources:     sources,
 		WorkDir:     cfg.CDImageSync.WorkDir,
 		Concurrency: cfg.CDImageSync.Concurrency,
 		DryRun:      cfg.CDImageSync.DryRun,
@@ -101,9 +109,57 @@ func run() int {
 	return 0
 }
 
+// selectSources returns the configured sources, optionally narrowed to the
+// comma-separated names given with -source.
+func selectSources(all []config.SourceConfig, names string) ([]cdimage.Source, error) {
+	if len(all) == 0 {
+		return nil, fmt.Errorf("no cdimage_sync.sources configured")
+	}
+	wanted := make(map[string]bool)
+	if names != "" {
+		for _, name := range strings.Split(names, ",") {
+			name = strings.TrimSpace(name)
+			if name != "" {
+				wanted[name] = true
+			}
+		}
+	}
+	var out []cdimage.Source
+	for _, src := range all {
+		if len(wanted) > 0 && !wanted[src.Name] {
+			continue
+		}
+		delete(wanted, src.Name)
+		out = append(out, cdimage.Source{
+			Name:     src.Name,
+			Layout:   src.Layout,
+			RsyncURL: src.RsyncURL,
+			HTTPURL:  src.HTTPURL,
+			Include:  src.Include,
+			Exclude:  src.Exclude,
+		})
+	}
+	if len(wanted) > 0 {
+		var unknown []string
+		for name := range wanted {
+			unknown = append(unknown, name)
+		}
+		slices.Sort(unknown)
+		return nil, fmt.Errorf("unknown source(s): %s", strings.Join(unknown, ", "))
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no source selected")
+	}
+	return out, nil
+}
+
 func printSummary(summary cdimage.Summary) {
 	for _, result := range summary.Results {
-		line := fmt.Sprintf("%-9s %s", result.Status, result.Source)
+		line := fmt.Sprintf("%-9s", result.Status)
+		if result.SourceName != "" {
+			line += " [" + result.SourceName + "]"
+		}
+		line += " " + result.Source
 		if result.Container != "" || result.Object != "" {
 			line += fmt.Sprintf(" -> %s/%s", result.Container, result.Object)
 		}
@@ -114,6 +170,11 @@ func printSummary(summary cdimage.Summary) {
 	}
 	for _, issue := range summary.Issues {
 		fmt.Println("issue: " + issue)
+	}
+	for _, src := range summary.Sources {
+		fmt.Printf("source=%s layout=%s listed=%d selected=%d targets=%d planned=%d existing=%d uploaded=%d skipped=%d failed=%d aborted=%d\n",
+			src.Name, src.Layout, src.Listed, src.Selected, src.Targets, src.Planned,
+			src.Existing, src.Uploaded, src.Skipped, src.Failed, src.Aborted)
 	}
 	fmt.Printf("listed=%d selected=%d targets=%d planned=%d existing=%d uploaded=%d skipped=%d failed=%d dry_run=%v\n",
 		summary.Listed, summary.Selected, summary.Targets, summary.Planned,

@@ -296,7 +296,8 @@ func validArtifactVersion(s string) bool {
 // publishes images for. It is the single source of truth for canonical object
 // parsing and for the legacy cdimage filename translator.
 var baseArchitectures = []string{
-	"amd64", "amd64v3", "arm64", "armhf", "i386", "powerpc", "ppc64el", "riscv64", "s390x",
+	"amd64", "amd64v3", "arm64", "armel", "armhf", "hppa", "i386", "ia64", "lpia",
+	"powerpc", "ppc64el", "riscv64", "s390x", "sparc",
 }
 
 // CutArchitecture cuts a known base architecture, optionally followed by a

@@ -42,8 +42,8 @@ func TestLoadDefaults(t *testing.T) {
 		t.Errorf("PublicURL = %q, want trailing slash trimmed", cfg.Storage.PublicURL)
 	}
 	sync := cfg.CDImageSync
-	if sync.RsyncURL != "rsync://cdimage.ubuntu.com/cdimage" || sync.HTTPURL != "https://cdimage.ubuntu.com" {
-		t.Errorf("CDImageSync URLs = %q, %q", sync.RsyncURL, sync.HTTPURL)
+	if len(sync.Sources) != 0 {
+		t.Errorf("CDImageSync sources = %+v; want none without a [cdimage_sync] section", sync.Sources)
 	}
 	if sync.Concurrency != 4 || sync.WorkDir != "/var/tmp/cdimage-sync" {
 		t.Errorf("CDImageSync defaults = %+v", sync)
@@ -56,12 +56,24 @@ func TestLoadDefaults(t *testing.T) {
 func TestLoadCDImageSync(t *testing.T) {
 	cfg, err := Load(write(t, minimal+`
 [cdimage_sync]
-rsync_url = "rsync://example.com/cdimage"
-http_url = "https://example.com"
 work_dir = "/tmp/x"
 concurrency = 2
 verify = false
 swift_args = ["--segment-size", "1073741824"]
+
+[[cdimage_sync.sources]]
+name = "cdimage"
+layout = "cdimage"
+rsync_url = "rsync://example.com/cdimage"
+http_url = "https://example.com/"
+
+[[cdimage_sync.sources]]
+name = "releases"
+layout = "releases"
+rsync_url = "rsync://example.com/releases"
+http_url = "https://releases.example.com"
+include = ["noble/*"]
+exclude = ["*/netboot/*"]
 `))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -75,6 +87,93 @@ swift_args = ["--segment-size", "1073741824"]
 	}
 	if got.Bsdtar != "bsdtar" || got.Swift != "swift" || got.Rsync != "rsync" {
 		t.Errorf("command defaults = %+v", got)
+	}
+	if len(got.Sources) != 2 {
+		t.Fatalf("Sources = %+v; want 2", got.Sources)
+	}
+	if src := got.Sources[0]; src.Name != "cdimage" || src.Layout != "cdimage" || src.HTTPURL != "https://example.com" {
+		t.Errorf("source[0] = %+v; want a cdimage source with the trailing slash trimmed", src)
+	}
+	if src := got.Sources[1]; len(src.Include) != 1 || len(src.Exclude) != 1 {
+		t.Errorf("source[1] = %+v; want per-source include/exclude", src)
+	}
+}
+
+func TestLoadCDImageSyncSourcesValidation(t *testing.T) {
+	cases := map[string]string{
+		"missing sources": minimal + `
+[cdimage_sync]
+work_dir = "/tmp/x"
+`,
+		"missing name": minimal + `
+[cdimage_sync]
+[[cdimage_sync.sources]]
+layout = "cdimage"
+rsync_url = "rsync://example.com/cdimage"
+http_url = "https://example.com"
+`,
+		"unsafe name": minimal + `
+[cdimage_sync]
+[[cdimage_sync.sources]]
+name = "a/b"
+layout = "cdimage"
+rsync_url = "rsync://example.com/cdimage"
+http_url = "https://example.com"
+`,
+		"dotdot name": minimal + `
+[cdimage_sync]
+[[cdimage_sync.sources]]
+name = ".."
+layout = "cdimage"
+rsync_url = "rsync://example.com/cdimage"
+http_url = "https://example.com"
+`,
+		"duplicate name": minimal + `
+[cdimage_sync]
+[[cdimage_sync.sources]]
+name = "cdimage"
+layout = "cdimage"
+rsync_url = "rsync://example.com/cdimage"
+http_url = "https://example.com"
+[[cdimage_sync.sources]]
+name = "cdimage"
+layout = "releases"
+rsync_url = "rsync://example.com/releases"
+http_url = "https://releases.example.com"
+`,
+		"unknown layout": minimal + `
+[cdimage_sync]
+[[cdimage_sync.sources]]
+name = "x"
+layout = "images"
+rsync_url = "rsync://example.com/x"
+http_url = "https://example.com"
+`,
+		"missing rsync_url": minimal + `
+[cdimage_sync]
+[[cdimage_sync.sources]]
+name = "x"
+layout = "cdimage"
+http_url = "https://example.com"
+`,
+		"relative http_url": minimal + `
+[cdimage_sync]
+[[cdimage_sync.sources]]
+name = "x"
+layout = "cdimage"
+rsync_url = "rsync://example.com/x"
+http_url = "example.com"
+`,
+		"legacy url keys": minimal + `
+[cdimage_sync]
+rsync_url = "rsync://example.com/cdimage"
+http_url = "https://example.com"
+`,
+	}
+	for name, body := range cases {
+		if _, err := Load(write(t, body)); err == nil {
+			t.Errorf("%s: Load succeeded, want error", name)
+		}
 	}
 }
 
@@ -258,10 +357,12 @@ target = "https://images.example.com/{path}"
 	}
 }
 
-// TestLoadExample keeps the shipped example loadable and free of unknown keys.
+// TestLoadExample keeps the shipped examples loadable and free of unknown keys.
 func TestLoadExample(t *testing.T) {
-	if _, err := Load(filepath.Join("..", "..", "config.example.toml")); err != nil {
-		t.Fatalf("Load(config.example.toml): %v", err)
+	for _, name := range []string{"config.example.toml", "config-synchronizer.toml"} {
+		if _, err := Load(filepath.Join("..", "..", name)); err != nil {
+			t.Errorf("Load(%s): %v", name, err)
+		}
 	}
 }
 
@@ -271,7 +372,7 @@ func TestRsyncModuleNames(t *testing.T) {
 		cfg  RsyncConfig
 		want []string
 	}{
-		{"default layouts", RsyncConfig{}, []string{"cdimage", "releases", "images"}},
+		{"default layouts", RsyncConfig{}, []string{"cdimage", "releases", "old-releases", "images"}},
 		{"explicit modules", RsyncConfig{Modules: []string{"images", "legacy"}}, []string{"images", "legacy"}},
 	}
 	for _, tc := range cases {

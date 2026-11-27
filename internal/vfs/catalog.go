@@ -7,12 +7,13 @@ import (
 	"github.com/ubuntu/ubimi/internal/index"
 )
 
-// legacyContainers hold the old tree layouts (cdimage.ubuntu.com and
-// releases.ubuntu.com). Their objects are not part of the canonical images
-// tree and must not be translated into it.
+// legacyContainers hold the old tree layouts (cdimage.ubuntu.com,
+// releases.ubuntu.com and old-releases.ubuntu.com). Their objects are not part
+// of the canonical images tree and must not be translated into it.
 var legacyContainers = map[string]bool{
-	string(LayoutCDImage):  true,
-	string(LayoutReleases): true,
+	string(LayoutCDImage):     true,
+	string(LayoutReleases):    true,
+	string(LayoutOldReleases): true,
 }
 
 // Catalog is the semantic model of the canonical images tree discovered from

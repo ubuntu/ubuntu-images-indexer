@@ -25,12 +25,14 @@ const (
 	LayoutCDImage Layout = "cdimage"
 	// LayoutReleases exposes the old releases.ubuntu.com tree.
 	LayoutReleases Layout = "releases"
+	// LayoutOldReleases exposes the old-releases.ubuntu.com/releases archive.
+	LayoutOldReleases Layout = "old-releases"
 )
 
 // Layouts lists every known layout. It is the single registry the HTTP host
 // table, the rsync modules and the configuration validation all refer to.
 func Layouts() []Layout {
-	return []Layout{LayoutCDImage, LayoutReleases, LayoutImages}
+	return []Layout{LayoutCDImage, LayoutReleases, LayoutOldReleases, LayoutImages}
 }
 
 // ParseLayout returns the layout with the given module name.
@@ -76,6 +78,12 @@ func (l Layout) virtual(container, name string) []string {
 			return expand(releaseDirs(series, versioned, container), func(d string) string {
 				return d + "/" + releaseName(obj)
 			})
+		case "ubuntu-server", "ubuntu-wsl":
+			// releases.ubuntu.com publishes server and WSL images under the
+			// ubuntu product, keyed by both version and codename.
+			return expand(releaseDirs(series, versioned, container), func(d string) string {
+				return d + "/" + releasedName(obj)
+			})
 		case "netboot":
 			// releases.ubuntu.com keys netboot by version.
 			if versioned {
@@ -84,6 +92,41 @@ func (l Layout) virtual(container, name string) []string {
 			if container != "" {
 				return []string{container + "/netboot/" + obj.Path}
 			}
+		}
+
+	case LayoutOldReleases:
+		dirs := oldReleaseDirs(obj, series, versioned, container)
+		switch obj.Product {
+		case "ubuntu", "ubuntu-server", "ubuntu-wsl":
+			name := releaseName(obj)
+			if obj.Product != "ubuntu" {
+				name = releasedName(obj)
+			}
+			var paths []string
+			paths = append(paths, expand(dirs, func(d string) string { return d + "/" + name })...)
+			paths = append(paths, expand(dirs, func(d string) string {
+				return "releases/" + d + "/release/" + name
+			})...)
+			paths = append(paths, expand(dirs, func(d string) string {
+				return "ports/releases/" + d + "/release/" + name
+			})...)
+			return paths
+		default:
+			name := releaseName(obj)
+			var paths []string
+			paths = append(paths, expand(dirs, func(d string) string {
+				return obj.Product + "/" + d + "/" + name
+			})...)
+			paths = append(paths, expand(dirs, func(d string) string {
+				return obj.Product + "/" + d + "/release/" + name
+			})...)
+			paths = append(paths, expand(dirs, func(d string) string {
+				return obj.Product + "/releases/" + d + "/release/" + name
+			})...)
+			paths = append(paths, expand(dirs, func(d string) string {
+				return obj.Product + "/ports/releases/" + d + "/release/" + name
+			})...)
+			return paths
 		}
 
 	case LayoutCDImage:
@@ -232,6 +275,19 @@ func releaseDirs(series images.Series, versioned bool, codename string) []string
 	}
 	if codename != "" && (!versioned || codename != series.String()) {
 		dirs = append(dirs, codename)
+	}
+	return dirs
+}
+
+// oldReleaseDirs returns the directory names the old-releases archive uses for
+// a series: its version, the container's codename, and the point release where
+// the source tree keeps a top-level symlink for it.
+func oldReleaseDirs(obj images.Object, series images.Series, versioned bool, codename string) []string {
+	dirs := releaseDirs(series, versioned, codename)
+	if versioned {
+		if point := obj.Release.String(); point != "" && !slices.Contains(dirs, point) {
+			dirs = append(dirs, point)
+		}
 	}
 	return dirs
 }
@@ -554,7 +610,8 @@ func (v *View) ensureLocked() {
 			}
 		}
 	}
-	if v.layout == LayoutCDImage {
+	switch v.layout {
+	case LayoutCDImage, LayoutReleases, LayoutOldReleases:
 		addChecksumAliases(objects)
 	}
 	roots := make(map[string]string)

@@ -2,6 +2,7 @@ package cdimage
 
 import (
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -43,15 +44,19 @@ type SourceMeta struct {
 	Kind    TargetKind
 }
 
-// Target is one canonical object the sync plans to create.
+// Target is one canonical object the sync plans to create. Source is the
+// source-relative path; SourceName identifies the configured source it belongs
+// to and Layout selects the grammar used to verify it.
 type Target struct {
-	Container string
-	Object    string
-	Source    string
-	Kind      TargetKind
-	Serial    images.Serial
-	Product   string
-	Release   string
+	Container  string
+	Object     string
+	Source     string
+	SourceName string
+	Layout     string
+	Kind       TargetKind
+	Serial     images.Serial
+	Product    string
+	Release    string
 }
 
 // Translator maps released cdimage paths onto canonical object names. The
@@ -62,7 +67,8 @@ type Translator struct {
 	catalog    *images.Catalog
 	codenames  map[images.Series]string
 	series     map[string]images.Series
-	companions map[string]string // companion source path -> primary source path
+	companions map[string]string // companion source key -> primary source key
+	logger     *slog.Logger
 }
 
 // NewTranslator returns a translator that resolves codenames through catalog.
@@ -87,7 +93,7 @@ func (t *Translator) Learn(files []SourceFile) {
 		if IsChecksum(file.Path) {
 			continue
 		}
-		sp, err := classifyPath(file.Path)
+		sp, err := classifyPath(file.Layout, file.Path)
 		if err != nil || sp.core {
 			continue
 		}
@@ -118,21 +124,32 @@ func (t *Translator) ensureCompanions(files []SourceFile) {
 	}
 }
 
-// companionBase returns the primary source path a companion accompanies. It
-// prefers the inventory-derived mapping, which also resolves companion names
-// that replace the primary extension (.manifest next to .iso), and falls back
-// to the naming convention for callers that translate a single file.
-func (t *Translator) companionBase(path string) (string, bool) {
-	if base, ok := t.companions[path]; ok {
+// companionBase returns the source key of the primary artifact a companion
+// accompanies. It prefers the inventory-derived mapping, which also resolves
+// companion names that replace the primary extension (.manifest next to .iso),
+// and falls back to the naming convention for callers that translate a single
+// file.
+func (t *Translator) companionBase(file SourceFile) (string, bool) {
+	if base, ok := t.companions[file.key()]; ok {
 		return base, true
 	}
-	return companionBasePath(path)
+	return companionBaseKey(file)
 }
 
-// isCompanion reports whether path accompanies another source artifact.
-func (t *Translator) isCompanion(path string) bool {
-	_, ok := t.companionBase(path)
+// isCompanion reports whether file accompanies another source artifact.
+func (t *Translator) isCompanion(file SourceFile) bool {
+	_, ok := t.companionBase(file)
 	return ok
+}
+
+// companionBaseKey derives the primary key from a companion path using the
+// append-style naming convention, within the companion's own source.
+func companionBaseKey(file SourceFile) (string, bool) {
+	base, ok := companionBasePath(file.Path)
+	if !ok {
+		return "", false
+	}
+	return sourceKey(file.Source, base), true
 }
 
 // Translate maps one source file to its canonical target. The serial comes
@@ -149,6 +166,110 @@ func (t *Translator) Translate(file SourceFile, meta SourceMeta) (Target, error)
 	return c.target(meta.Serial), nil
 }
 
+// Deduplicate keeps one representative per canonical primary-artifact identity.
+// Several sources and several historical old-releases path shapes can name the
+// same artifact; resolving that during planning avoids duplicate downloads and
+// uploads. The representative is chosen by configured source order, then by a
+// directory that publishes SHA256SUMS, then a regular file over a symlink, and
+// finally by lexicographic path. Companions are kept only for the chosen
+// representative.
+func (t *Translator) Deduplicate(files []SourceFile) []SourceFile {
+	t.ensureCompanions(files)
+	selected := Select(files)
+
+	type entry struct {
+		file      SourceFile
+		candidate candidate
+	}
+	groups := make(map[string][]entry)
+	failed := make(map[string]bool)
+	for _, file := range selected {
+		if IsChecksum(file.Path) || t.isCompanion(file) {
+			continue
+		}
+		// A replacement-style companion without a matching image in the
+		// inventory is an orphan; it must not become a primary artifact.
+		if isReplacementCompanionPath(file.Path) {
+			continue
+		}
+		c, err := t.candidate(file)
+		if err != nil || !c.primary {
+			// Keep untranslatable files so Plan can report them as issues.
+			failed[file.key()] = true
+			continue
+		}
+		key := c.identity()
+		groups[key] = append(groups[key], entry{file: file, candidate: c})
+	}
+
+	sums := t.sumsSource(files)
+	chosen := make(map[string]bool)
+	for _, entries := range groups {
+		slices.SortFunc(entries, func(a, b entry) int {
+			return compareRepresentative(a.file, b.file, sums)
+		})
+		chosen[entries[0].file.key()] = true
+	}
+
+	out := make([]SourceFile, 0, len(selected))
+	for _, file := range selected {
+		if IsChecksum(file.Path) {
+			out = append(out, file)
+			continue
+		}
+		if t.isCompanion(file) {
+			base, _ := t.companionBase(file)
+			if chosen[base] {
+				out = append(out, file)
+			}
+			continue
+		}
+		if chosen[file.key()] || failed[file.key()] {
+			out = append(out, file)
+		}
+	}
+	return out
+}
+
+// sumsSource reports which source directories publish SHA256SUMS. It is used
+// only to rank duplicate representatives.
+func (t *Translator) sumsSource(files []SourceFile) map[string]bool {
+	sums := make(map[string]bool)
+	for _, file := range files {
+		if baseName(file.Path) == "SHA256SUMS" {
+			sums[sourceKey(file.Source, dirName(file.Path))] = true
+		}
+	}
+	return sums
+}
+
+func compareRepresentative(a, b SourceFile, sums map[string]bool) int {
+	if a.SourceOrder != b.SourceOrder {
+		if a.SourceOrder < b.SourceOrder {
+			return -1
+		}
+		return 1
+	}
+	aSums := sums[sourceKey(a.Source, dirName(a.Path))]
+	bSums := sums[sourceKey(b.Source, dirName(b.Path))]
+	if aSums != bSums {
+		if aSums {
+			return -1
+		}
+		return 1
+	}
+	if a.IsLink != b.IsLink {
+		if !a.IsLink {
+			return -1
+		}
+		return 1
+	}
+	if n := strings.Compare(a.Source, b.Source); n != 0 {
+		return n
+	}
+	return strings.Compare(a.Path, b.Path)
+}
+
 // candidate is a source file translated to its canonical fields, before a
 // serial is attached. Identity is used to group several builds of the same
 // artifact.
@@ -162,6 +283,8 @@ type candidate struct {
 	Architecture string
 	Extension    string
 	Source       string
+	SourceName   string
+	Layout       string
 	Kind         TargetKind
 	primary      bool // an image artifact, not a companion
 }
@@ -193,13 +316,15 @@ func (c candidate) identity() string {
 
 func (c candidate) target(serial images.Serial) Target {
 	return Target{
-		Container: c.Container,
-		Object:    c.object(serial),
-		Source:    c.Source,
-		Kind:      c.Kind,
-		Serial:    serial,
-		Product:   c.Product,
-		Release:   c.Release,
+		Container:  c.Container,
+		Object:     c.object(serial),
+		Source:     c.Source,
+		SourceName: c.SourceName,
+		Layout:     c.Layout,
+		Kind:       c.Kind,
+		Serial:     serial,
+		Product:    c.Product,
+		Release:    c.Release,
 	}
 }
 
@@ -207,13 +332,13 @@ func (t *Translator) candidate(file SourceFile) (candidate, error) {
 	if file.IsDir {
 		return candidate{}, fmt.Errorf("%s: is a directory", file.Path)
 	}
-	if file.IsLink {
-		return candidate{}, fmt.Errorf("%s: is a symlink", file.Path)
+	if file.IsLink && !file.LinkResolved {
+		return candidate{}, fmt.Errorf("%s: is an unresolved symlink", file.Path)
 	}
 	if IsChecksum(file.Path) {
 		return candidate{}, fmt.Errorf("%s: checksum files are expanded per artifact", file.Path)
 	}
-	sp, err := classifyPath(file.Path)
+	sp, err := classifyPath(file.Layout, file.Path)
 	if err != nil {
 		return candidate{}, err
 	}
@@ -233,10 +358,19 @@ func (t *Translator) releaseCandidate(file SourceFile, sp sourcePath, parsed leg
 		return candidate{}, fmt.Errorf("%s: %w", file.Path, err)
 	}
 
-	product := sp.product
+	product := normaliseProduct(sp.product)
 	project := parsed.project
 	subproject := parsed.subproject
-	if sp.product == "ubuntu" && parsed.project == "ubuntu" {
+	// Some historical ubuntu-server directories repeat the product in the
+	// filename. Keep the canonical ubuntu-server product in that case.
+	if sp.product == "ubuntu-server" && parsed.project == "ubuntu-server" {
+		product = "ubuntu-server"
+		project = "ubuntu-server"
+		if subproject == "server" {
+			subproject = ""
+		}
+	}
+	if product == "ubuntu" && parsed.project == "ubuntu" {
 		switch {
 		case parsed.subproject == "wsl":
 			product = "ubuntu-wsl"
@@ -266,14 +400,27 @@ func (t *Translator) releaseCandidate(file SourceFile, sp sourcePath, parsed leg
 		Architecture: parsed.architecture,
 		Extension:    parsed.extension,
 		Source:       file.Path,
+		SourceName:   file.Source,
+		Layout:       file.Layout,
 		Kind:         KindArtifact,
 		primary:      true,
 	}
-	if t.isCompanion(file.Path) {
+	if t.isCompanion(file) {
 		c.Kind = KindCompanion
 		c.primary = false
 	}
 	return c, nil
+}
+
+// normaliseProduct maps a source product directory onto the canonical product
+// family. releases.ubuntu.com and the old ports trees publish the official
+// images under the ubuntu product.
+func normaliseProduct(product string) string {
+	switch product {
+	case "releases", "ports", "ubuntu-server":
+		return "ubuntu"
+	}
+	return product
 }
 
 func (t *Translator) coreCandidate(file SourceFile, sp sourcePath, parsed legacyFields) (candidate, error) {
@@ -298,10 +445,12 @@ func (t *Translator) coreCandidate(file SourceFile, sp sourcePath, parsed legacy
 		Architecture: parsed.architecture,
 		Extension:    parsed.extension,
 		Source:       file.Path,
+		SourceName:   file.Source,
+		Layout:       file.Layout,
 		Kind:         KindArtifact,
 		primary:      true,
 	}
-	if t.isCompanion(file.Path) {
+	if t.isCompanion(file) {
 		c.Kind = KindCompanion
 		c.primary = false
 	}
@@ -543,9 +692,17 @@ func isReplacementCompanion(ext string) bool {
 	return false
 }
 
+// isReplacementCompanionPath reports whether path has a companion extension
+// that replaces an image extension, such as .manifest next to .iso.
+func isReplacementCompanionPath(path string) bool {
+	_, _, ext, ok := splitArchExtension(baseName(path))
+	return ok && isReplacementCompanion(ext)
+}
+
 type companionKey struct {
-	dir  string
-	stem string
+	source string
+	dir    string
+	stem   string
 }
 
 // companionBases maps every companion source path to the primary artifact it
@@ -565,7 +722,7 @@ func companionBases(files []SourceFile) map[string]string {
 		if !ok || !isPrimaryExtension(ext) {
 			continue
 		}
-		key := companionKey{dir: dirName(file.Path), stem: stem}
+		key := companionKey{source: file.Source, dir: dirName(file.Path), stem: stem}
 		if primaries[key] == nil {
 			primaries[key] = make(map[string]SourceFile)
 		}
@@ -578,17 +735,17 @@ func companionBases(files []SourceFile) map[string]string {
 			continue
 		}
 		if base, ok := companionBasePath(file.Path); ok {
-			bases[file.Path] = base
+			bases[file.key()] = sourceKey(file.Source, base)
 			continue
 		}
 		stem, _, ext, ok := splitArchExtension(baseName(file.Path))
 		if !ok || !isReplacementCompanion(ext) {
 			continue
 		}
-		byExtension := primaries[companionKey{dir: dirName(file.Path), stem: stem}]
+		byExtension := primaries[companionKey{source: file.Source, dir: dirName(file.Path), stem: stem}]
 		for _, primary := range primaryExtensions {
 			if candidate, ok := byExtension[primary]; ok {
-				bases[file.Path] = candidate.Path
+				bases[file.key()] = candidate.key()
 				break
 			}
 		}

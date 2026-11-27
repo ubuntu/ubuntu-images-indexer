@@ -277,6 +277,11 @@ func TestParseArchitecture(t *testing.T) {
 		{"24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso", "amd64"},
 		{"ubuntu_netboot_24.04.5_arm64+largemem_20240418-1.tar.gz", "arm64+largemem"},
 		{"ubuntu_desktop_26.04_riscv64+unmatched_20260418.iso", "riscv64+unmatched"},
+		{"ubuntu_netbook_10.10_armel+dove_20101010.img", "armel+dove"},
+		{"ubuntu_server_6.06.1_sparc_20060810.iso", "sparc"},
+		{"ubuntu_mid_9.04_lpia_20090423.img", "lpia"},
+		{"ubuntu_alternate_7.10_hppa_20071018.iso", "hppa"},
+		{"ubuntu_server_8.04_ia64_20080424.iso", "ia64"},
 	}
 	for _, tc := range good {
 		got, ok := ParseArchitecture(tc.path)
