@@ -299,3 +299,11 @@ juju config ubuntu-images-indexer enable-cdimage-sync=false
 The units are `ubimi.service` and `cdimage-sync.service` under
 `/etc/systemd/system`. The per-host `[layouts]` table is part of the supplied
 configuration, so it is fully available through the charm.
+
+#### Refreshing the `CHARMHUB_TOKEN`
+
+The `CHARMHUB_TOKEN` is what allows the CI to push the charm to charmhub. If it expires, you can refresh it with the following:
+```
+charmcraft login --export=secrets.auth --charm=ubuntu-image-indexer  --permission=package-manage --permission=package-view --ttl=$((3600*24*365))
+cat secrets.auth
+```
