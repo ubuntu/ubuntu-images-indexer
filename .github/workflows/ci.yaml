@@ -1,0 +1,125 @@
+# Copyright 2026 Canonical Ltd.
+# See LICENSE file for licensing details.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Charmhub channel to upload the charm to
+        required: false
+        default: latest/edge
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CGO_ENABLED: "1"
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes gcc libc6-dev
+      - name: Run linters
+        run: make lint
+
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes gcc libc6-dev
+      - name: Run unit tests
+        run: make unit
+
+  build:
+    name: Build charm
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up LXD
+        uses: canonical/setup-lxd@v1
+        with:
+          channel: 5.21/stable
+      - name: Install charmcraft
+        run: sudo snap install charmcraft --classic
+      - name: Pack the charm
+        run: charmcraft pack -v
+      - name: Upload the charm artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: charm
+          path: "*.charm"
+          if-no-files-found: error
+
+  publish:
+    name: Publish to Charmhub
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs:
+      - lint
+      - unit
+      - build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download the charm artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: charm
+          path: dist
+      - name: Resolve the charm path
+        id: charm
+        run: echo "path=$(ls dist/*.charm)" >> "$GITHUB_OUTPUT"
+      - name: Upload the charm to Charmhub
+        uses: canonical/charming-actions/upload-charm@2.7.0
+        with:
+          credentials: ${{ secrets.CHARMHUB_TOKEN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          channel: ${{ inputs.channel || 'latest/edge' }}
+          built-charm-path: ${{ steps.charm.outputs.path }}
+          charmcraft-channel: latest/stable
