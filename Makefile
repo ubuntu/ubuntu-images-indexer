@@ -4,7 +4,7 @@ SRC := $(PROJECT)src
 # tests/ is intentionally omitted until the charm test suites land.
 ALL := $(SRC)
 
-export PYTHONPATH = $(PROJECT):$(PROJECT)/lib:$(SRC)
+export PYTHONPATH = $(PROJECT):$(SRC)
 
 update-dependencies:
 	uv lock -U --no-cache

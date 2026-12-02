@@ -19,7 +19,7 @@ links:
     - https://github.com/ubuntu/ubimi
 
 type: charm
-charm-user: non-root
+charm-user: root
 base: ubuntu@24.04
 platforms:
   amd64:
@@ -39,84 +39,46 @@ parts:
       craftctl default
       git describe --always > $CRAFT_PART_INSTALL/version
 
+  ubimi-binaries:
+    plugin: go
+    source: .
+    build-packages:
+      - gcc
+      - libc6-dev
+    build-snaps:
+      - go/1.26/stable
+    build-environment:
+      - CGO_ENABLED: "1"
+    override-build: |
+      go build -trimpath -ldflags="-s -w" -o "${CRAFT_PART_INSTALL}/bin/ubimi" ./cmd/ubimi
+      go build -trimpath -ldflags="-s -w" -o "${CRAFT_PART_INSTALL}/bin/cdimage-sync" ./cmd/cdimage-sync
+    stage:
+      - bin/ubimi
+      - bin/cdimage-sync
+
   files:
     plugin: dump
     source: .
     stage:
       - README.md
-
-containers:
-  ubimi:
-    resource: ubimi-image
-    uid: 584792
-    gid: 584792
-
-resources:
-  ubimi-image:
-    type: oci-image
-    description: OCI image for the ubimi service
-    upstream-source: ghcr.io/canonical/ubuntu-images-indexer:0.1.0
-
-charm-libs:
-  - lib: traefik_k8s.ingress
-    version: "2"
+      - config.example.toml
 
 config:
   options:
-    auth-url:
+    config:
       type: string
       description: |
-        Identity (Keystone) endpoint used to authenticate against the object
-        store, e.g. https://keystone.example.com/v3
-    auth-version:
-      type: int
-      default: 0
+        The complete ubimi configuration file (TOML), written verbatim to
+        `/etc/ubimi/config.toml`. See `config.example.toml` for the available
+        sections. The file is shared by both ubimi and cdimage-sync.
+    enable-ubimi:
+      type: boolean
+      default: true
       description: |
-        Keystone API version: 1, 2 or 3. Leave at 0 to infer it from auth-url.
-    user:
-      type: string
-      description: Keystone user name.
-    user-domain:
-      type: string
-      description: Keystone domain of the user (auth version 3).
-    project:
-      type: string
+        Run the ubimi index server under its own systemd unit.
+    enable-cdimage-sync:
+      type: boolean
+      default: false
       description: |
-        Keystone project (tenant) to scope to. Required for auth versions 2
-        and 3; unused for version 1.
-    project-domain:
-      type: string
-      description: Keystone domain of the project (auth version 3).
-    region:
-      type: string
-      description: Region to select from the service catalog, if ambiguous.
-    public-url:
-      type: string
-      description: |
-        Externally reachable base URL of the object store, used to build
-        listing links and redirects. This is never taken from the Keystone
-        catalog, e.g. https://images.example.com
-    listen:
-      type: string
-      default: ":8080"
-      description: HTTP bind address.
-    refresh-interval:
-      type: string
-      default: "5m"
-      description: Interval between full crawls of the object store.
-    rsync-listen:
-      type: string
-      description: |
-        Optional rsync daemon bind address, e.g. ":873". Leave empty to
-        disable the rsync listener.
-    password:
-      type: secret
-      description: |
-        Secret URI of a Juju user secret holding the object store password
-        under the `password` key.
-
-requires:
-  ingress:
-    interface: ingress
-    limit: 1
-    optional: true
+        Run the cdimage-sync importer under its own systemd unit. This is a
+        one-shot command: start it manually (or from a timer) to run a sync.

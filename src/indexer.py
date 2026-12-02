@@ -1,117 +1,174 @@
 # Copyright 2026 Canonical
 # See LICENSE file for licensing details.
 
-"""Representation of the ubimi workload."""
+"""Representation of the ubimi workload on a machine."""
 
-import json
+import logging
 import os
+import shutil
+import subprocess
 from pathlib import Path
 
-import ops
+logger = logging.getLogger(__name__)
 
-# Location the charm writes the rendered TOML configuration to, matching the
-# rock's default service command.
+# Location the charm writes the operator-supplied configuration to.
 CONFIG_PATH = Path("/etc/ubimi/config.toml")
-PORT = 8080
-RSYNC_PORT = 873
+UNIT_DIR = Path("/etc/systemd/system")
+BIN_DIR = Path("/usr/bin")
 
+UBIMI_UNIT = "ubimi.service"
+CDIMAGE_SYNC_UNIT = "cdimage-sync.service"
 
-def _toml_str(value: str) -> str:
-    """Return value as a quoted TOML basic string.
+# External commands the two binaries need at runtime, mapped to the Ubuntu
+# package that provides them.
+DEPENDENCIES = {
+    "rsync": "rsync",
+    "bsdtar": "libarchive-tools",
+    "swift": "python3-swiftclient",
+}
 
-    JSON string escaping is a strict subset of TOML basic-string escaping, so
-    ``json.dumps`` output is a valid TOML string.
-    """
-    return json.dumps(value)
+PROXY_VARIABLES = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
 
 
 class Indexer:
-    """Represent a ubimi instance in the workload container."""
+    """Manage the ubimi binaries, configuration and systemd units on a unit."""
 
-    def __init__(self, container: ops.Container):
-        self.container = container
-
-    def pebble_layer(self) -> ops.pebble.Layer:
-        """Return a Pebble layer managing the ubimi service."""
-        proxy_env = {
-            "HTTP_PROXY": os.environ.get("JUJU_CHARM_HTTP_PROXY", ""),
-            "HTTPS_PROXY": os.environ.get("JUJU_CHARM_HTTPS_PROXY", ""),
-            "NO_PROXY": os.environ.get("JUJU_CHARM_NO_PROXY", ""),
-        }
-        return ops.pebble.Layer(
-            {
-                "services": {
-                    "ubimi": {
-                        "override": "replace",
-                        "summary": "ubimi index server",
-                        "command": f"/usr/bin/ubimi -config {CONFIG_PATH}",
-                        "startup": "enabled",
-                        "environment": proxy_env,
-                    },
-                },
-                "checks": {
-                    "up": {
-                        "override": "replace",
-                        "level": "alive",
-                        "period": "30s",
-                        "tcp": {"port": PORT},
-                        "startup": "enabled",
-                    },
-                    "ready": {
-                        "override": "replace",
-                        "period": "30s",
-                        "http": {"url": f"http://localhost:{PORT}/"},
-                        "startup": "enabled",
-                    },
-                },
-            }
-        )
-
-    def render_config(
+    def __init__(
         self,
         *,
-        auth_url: str,
-        user: str,
-        password: str,
-        public_url: str,
-        auth_version: str = "",
-        user_domain: str = "",
-        project: str = "",
-        project_domain: str = "",
-        region: str = "",
-        listen: str = ":8080",
-        refresh_interval: str = "5m",
-        rsync_listen: str = "",
-    ) -> str:
-        """Render the ubimi TOML configuration.
+        config_path: Path = CONFIG_PATH,
+        unit_dir: Path = UNIT_DIR,
+        bin_dir: Path = BIN_DIR,
+    ):
+        self.config_path = Path(config_path)
+        self.unit_dir = Path(unit_dir)
+        self.bin_dir = Path(bin_dir)
 
-        Only values are transported here: defaults and validation live in the
-        workload's own config loader, which rejects unknown or missing keys at
-        startup.
-        """
-        lines = [f"listen = {_toml_str(listen)}", "", "[storage]"]
-        if auth_version:
-            lines.append(f"auth_version = {auth_version}")
-        for key, value in (
-            ("auth_url", auth_url),
-            ("user", user),
-            ("password", password),
-            ("user_domain", user_domain),
-            ("project", project),
-            ("project_domain", project_domain),
-            ("region", region),
-            ("public_url", public_url),
+    def install_dependencies(self) -> None:
+        """Install the external commands cdimage-sync shells out to."""
+        missing = sorted(
+            {package for command, package in DEPENDENCIES.items() if not shutil.which(command)}
+        )
+        if not missing:
+            return
+        logger.info("Installing runtime dependencies: %s", ", ".join(missing))
+        self._run(["apt-get", "update"])
+        self._run(["apt-get", "install", "--yes", *missing])
+
+    def install_binaries(self, source_dir: Path) -> None:
+        """Install the binaries built with the charm into /usr/bin."""
+        source_dir = Path(source_dir)
+        self.bin_dir.mkdir(parents=True, exist_ok=True)
+        for name in ("ubimi", "cdimage-sync"):
+            source = source_dir / name
+            destination = self.bin_dir / name
+            if source.exists():
+                shutil.copyfile(source, destination)
+                destination.chmod(0o755)
+            elif not destination.exists():
+                raise FileNotFoundError(f"missing bundled binary {name} in {source_dir}")
+
+    def configure(
+        self,
+        config: str | None,
+        *,
+        ubimi_enabled: bool,
+        cdimage_sync_enabled: bool,
+    ) -> None:
+        """Write the configuration and apply the systemd enablement state."""
+        if config is not None:
+            self.write_config(config)
+        self.write_units()
+        self._run(["systemctl", "daemon-reload"])
+        self._apply(UBIMI_UNIT, enabled=ubimi_enabled)
+        self._apply(CDIMAGE_SYNC_UNIT, enabled=cdimage_sync_enabled)
+
+    def write_config(self, content: str) -> None:
+        """Dump the supplied configuration file verbatim to disk."""
+        self.config_path.parent.mkdir(parents=True, exist_ok=True)
+        self.config_path.write_text(content, encoding="utf-8")
+        self.config_path.chmod(0o600)
+
+    def write_units(self) -> None:
+        """Install the systemd units for both provided binaries."""
+        self.unit_dir.mkdir(parents=True, exist_ok=True)
+        for name, content in (
+            (UBIMI_UNIT, self.ubimi_unit()),
+            (CDIMAGE_SYNC_UNIT, self.cdimage_sync_unit()),
         ):
+            path = self.unit_dir / name
+            path.write_text(content, encoding="utf-8")
+            path.chmod(0o644)
+
+    def ubimi_unit(self) -> str:
+        """Return the ubimi systemd unit."""
+        return self._unit(
+            description="Ubuntu images indexer (ubimi)",
+            service_type="simple",
+            command=f"{self.bin_dir / 'ubimi'} -config {self.config_path}",
+            restart=True,
+        )
+
+    def cdimage_sync_unit(self) -> str:
+        """Return the cdimage-sync systemd unit."""
+        return self._unit(
+            description="Ubuntu images importer (cdimage-sync)",
+            service_type="oneshot",
+            command=f"{self.bin_dir / 'cdimage-sync'} -config {self.config_path}",
+            restart=False,
+        )
+
+    def is_failed(self, unit: str) -> bool:
+        """Return whether a unit is in the failed state."""
+        result = subprocess.run(
+            ["systemctl", "is-failed", "--quiet", unit],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return result.returncode == 0
+
+    def _unit(self, *, description: str, service_type: str, command: str, restart: bool) -> str:
+        lines = [
+            "[Unit]",
+            f"Description={description}",
+            "Documentation=https://github.com/ubuntu/ubimi",
+            "Wants=network-online.target",
+            "After=network-online.target",
+            "",
+            "[Service]",
+            f"Type={service_type}",
+            f"ExecStart={command}",
+        ]
+        if restart:
+            lines += ["Restart=on-failure", "RestartSec=5s"]
+        lines += self._environment()
+        lines += ["", "[Install]", "WantedBy=multi-user.target", ""]
+        return "\n".join(lines)
+
+    def _environment(self) -> list[str]:
+        """Return systemd Environment lines for any Juju-provided proxies."""
+        lines = []
+        for name in PROXY_VARIABLES:
+            value = os.environ.get(f"JUJU_CHARM_{name}")
             if value:
-                lines.append(f"{key} = {_toml_str(value)}")
+                lines.append(f"Environment={name}={value}")
+        return lines
 
-        lines += ["", "[index]", f"refresh_interval = {_toml_str(refresh_interval)}"]
+    def _apply(self, unit: str, *, enabled: bool) -> None:
+        if enabled:
+            self._run(["systemctl", "enable", unit])
+            # --no-block keeps a long-running cdimage-sync from stalling the hook.
+            self._run(["systemctl", "restart", "--no-block", unit])
+        else:
+            self._run(["systemctl", "disable", "--now", unit], check=False)
 
-        if rsync_listen:
-            lines += ["", "[rsync]", f"listen = {_toml_str(rsync_listen)}"]
-
-        return "\n".join(lines) + "\n"
-
-    def update_config(self, content: str) -> None:
-        """Write the rendered configuration into the workload container."""
-        self.container.push(CONFIG_PATH, content, permissions=0o600, make_dirs=True)
+    @staticmethod
+    def _run(args: list[str], *, check: bool = True) -> subprocess.CompletedProcess:
+        logger.debug("Running command: %s", " ".join(args))
+        result = subprocess.run(args, check=check, text=True, capture_output=True)
+        if result.stdout:
+            logger.debug(result.stdout.strip())
+        if result.stderr:
+            logger.debug(result.stderr.strip())
+        return result
