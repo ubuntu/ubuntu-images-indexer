@@ -24,7 +24,7 @@ on:
         required: true
         type: choice
         options:
-          - ubuntu-image-indexer
+          - ubuntu-images-indexer
 
 jobs:
   promote-charm:

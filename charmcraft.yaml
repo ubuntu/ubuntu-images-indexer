@@ -17,9 +17,9 @@ links:
   website:
     - https://images.ubuntu.com
   issues:
-    - https://github.com/ubuntu/ubimi/issues
+    - https://github.com/ubuntu/ubuntu-images-indexer/issues
   source:
-    - https://github.com/ubuntu/ubimi
+    - https://github.com/ubuntu/ubuntu-images-indexer
 
 type: charm
 base: ubuntu@26.04
