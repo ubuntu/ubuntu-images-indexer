@@ -2,11 +2,14 @@
 # See LICENSE file for licensing details.
 name: ubuntu-images-indexer
 description: |
-  **Ubuntu Images Indexer** is a [charm](https://juju.is/charms-architecture)
-  for deploying [ubimi](https://github.com/ubuntu/ubimi), which keeps an
-  in-memory index of a Swift-compatible object store (RadosGW) and serves
-  autoindex-style HTML listings whose links point directly at the object
-  store. An optional rsync daemon streams object bytes for mirroring.
+  **Ubuntu Images Indexer** is a
+  [charm](https://juju.is/charms-architecture) for deploying
+  [ubimi](https://github.com/ubuntu/ubuntu-images-indexer/tree/master/cmd/ubimi),
+  which keeps an in-memory index of a Swift-compatible object store and serves
+  autoindex-style HTML listings whose links point directly at the object store.
+  An optional rsync daemon streams object bytes for mirroring.
+  It also provides an optional `cdimage-sync` binary, used to mirror existing
+  cdimage infrastructure to the Swift-compatible object store.
 summary: |
   A charm for deploying an index of a Swift-compatible object store.
 
@@ -19,10 +22,10 @@ links:
     - https://github.com/ubuntu/ubimi
 
 type: charm
-charm-user: root
-base: ubuntu@24.04
+base: ubuntu@26.04
 platforms:
   amd64:
+  arm64:
 
 assumes:
   - juju >= 3.6
@@ -31,13 +34,8 @@ parts:
   ubimi-charm:
     plugin: uv
     source: .
-    build-packages:
-      - git
     build-snaps:
       - astral-uv
-    override-build: |
-      craftctl default
-      git describe --always > $CRAFT_PART_INSTALL/version
 
   ubimi-binaries:
     plugin: go
@@ -45,8 +43,7 @@ parts:
     build-packages:
       - gcc
       - libc6-dev
-    build-snaps:
-      - go/1.26/stable
+      - golang-go
     build-environment:
       - CGO_ENABLED: "1"
     override-build: |
