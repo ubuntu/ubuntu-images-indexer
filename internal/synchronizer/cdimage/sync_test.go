@@ -994,11 +994,11 @@ type recordRunner struct {
 	err    error
 }
 
-func (r *recordRunner) Output(context.Context, string, ...string) ([]byte, error) {
+func (r *recordRunner) Output(context.Context, time.Duration, string, ...string) ([]byte, error) {
 	return nil, nil
 }
 
-func (r *recordRunner) Run(_ context.Context, name string, env []string, args ...string) ([]byte, error) {
+func (r *recordRunner) Run(_ context.Context, _ time.Duration, name string, env []string, args ...string) ([]byte, error) {
 	r.name = name
 	r.env = append([]string(nil), env...)
 	r.args = append([]string(nil), args...)

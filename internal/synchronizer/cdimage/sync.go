@@ -80,44 +80,108 @@ func (c *Config) normalize() {
 	}
 }
 
+// External command execution limits. Every invocation is bounded by a timeout
+// and retried with exponential backoff so a transient network or service
+// failure does not abort an otherwise healthy sync run.
+const (
+	commandAttempts    = 10
+	commandBackoffBase = time.Second
+	commandBackoffMax  = time.Minute
+
+	// rsync inventory walks large remote release trees.
+	rsyncListTimeout = 10 * time.Minute
+	// bsdtar reads one small member from a staged ISO.
+	bsdtarTimeout = time.Minute
+	// swift uploads whole images and may segment multi-gigabyte files.
+	swiftUploadTimeout = 20 * time.Minute
+)
+
 // Runner executes external commands. It is an interface so the pipeline can be
 // tested without real rsync, bsdtar or swift binaries.
 type Runner interface {
 	// Output returns the command's standard output and includes stderr in the
-	// error when the command fails.
-	Output(ctx context.Context, name string, args ...string) ([]byte, error)
+	// error when the command fails. Each attempt is limited to timeout.
+	Output(ctx context.Context, timeout time.Duration, name string, args ...string) ([]byte, error)
 	// Run executes the command with env appended to the inherited environment
 	// and returns its combined standard output and standard error. A failure
-	// also includes that output in the error.
-	Run(ctx context.Context, name string, env []string, args ...string) ([]byte, error)
+	// also includes that output in the error. Each attempt is limited to
+	// timeout.
+	Run(ctx context.Context, timeout time.Duration, name string, env []string, args ...string) ([]byte, error)
 }
 
 // ExecRunner runs commands from PATH.
 type ExecRunner struct{}
 
 // Output implements Runner.
-func (ExecRunner) Output(ctx context.Context, name string, args ...string) ([]byte, error) {
-	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return out, fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
-	}
-	return out, nil
+func (ExecRunner) Output(ctx context.Context, timeout time.Duration, name string, args ...string) ([]byte, error) {
+	return runWithRetry(ctx, timeout, name+" "+strings.Join(args, " "), func(ctx context.Context) ([]byte, error) {
+		var stderr bytes.Buffer
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			return out, fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		}
+		return out, nil
+	})
 }
 
 // Run implements Runner.
-func (ExecRunner) Run(ctx context.Context, name string, env []string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
+func (ExecRunner) Run(ctx context.Context, timeout time.Duration, name string, env []string, args ...string) ([]byte, error) {
+	return runWithRetry(ctx, timeout, name+" "+strings.Join(args, " "), func(ctx context.Context) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, name, args...)
+		if len(env) > 0 {
+			cmd.Env = append(os.Environ(), env...)
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return out, fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+		return out, nil
+	})
+}
+
+// runWithRetry runs fn up to commandAttempts times, bounding each attempt with
+// timeout and sleeping with exponential backoff between failures. A cancelled
+// parent context stops the retry loop immediately.
+func runWithRetry(ctx context.Context, timeout time.Duration, label string, fn func(context.Context) ([]byte, error)) ([]byte, error) {
+	var (
+		out []byte
+		err error
+	)
+	backoff := commandBackoffBase
+	for attempt := 1; attempt <= commandAttempts; attempt++ {
+		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
+		out, err = fn(attemptCtx)
+		timedOut := attemptCtx.Err() == context.DeadlineExceeded
+		cancel()
+		if err == nil {
+			return out, nil
+		}
+		if timedOut {
+			err = fmt.Errorf("timed out after %s: %w", timeout, err)
+		}
+		if ctx.Err() != nil || attempt == commandAttempts {
+			break
+		}
+		slog.Warn("external command failed; retrying",
+			"command", label,
+			"attempt", attempt,
+			"attempts", commandAttempts,
+			"backoff", backoff,
+			"err", err,
+		)
+		select {
+		case <-ctx.Done():
+			return out, err
+		case <-time.After(backoff):
+		}
+		backoff = min(2*backoff, commandBackoffMax)
 	}
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return out, fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	if ctx.Err() != nil {
+		return out, err
 	}
-	return out, nil
+	return out, fmt.Errorf("after %d attempts: %w", commandAttempts, err)
 }
 
 // Result is the outcome of one planned target. Source is the source-relative
@@ -347,7 +411,7 @@ func (s *Syncer) inventory(ctx context.Context) ([]SourceFile, []error, error) {
 	var issues []error
 	for order, src := range s.Config.Sources {
 		s.logger().Info("running rsync inventory", "source", src.Name, "layout", src.Layout, "url", src.RsyncURL)
-		out, err := s.Runner.Output(ctx, s.Config.Rsync, "-rl", "--list-only", "--no-motd", src.RsyncURL)
+		out, err := s.Runner.Output(ctx, rsyncListTimeout, s.Config.Rsync, "-rl", "--list-only", "--no-motd", src.RsyncURL)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: rsync inventory: %w", src.Name, err)
 		}
@@ -631,7 +695,7 @@ func issuesError(issues []error) error {
 
 // readISOSerial reads an ISO's serial from .disk/info with bsdtar.
 func (s *Syncer) readISOSerial(ctx context.Context, file SourceFile, local string) (images.Serial, error) {
-	info, err := s.Runner.Output(ctx, s.Config.Bsdtar, "-x", "-f", local, "-O", "./.disk/info")
+	info, err := s.Runner.Output(ctx, bsdtarTimeout, s.Config.Bsdtar, "-x", "-f", local, "-O", "./.disk/info")
 	if err != nil {
 		return images.Serial{}, fmt.Errorf("%s: read .disk/info: %w", file.Path, err)
 	}
@@ -1151,7 +1215,7 @@ func (s *Syncer) upload(ctx context.Context, target Target, local string) error 
 	args = append(args, s.Config.SwiftArgs...)
 	s.logger().Info("uploading object", "container", target.Container, "object", target.Object, "source", target.Source, "source_name", target.SourceName)
 	start := time.Now()
-	out, err := s.Runner.Run(ctx, s.Config.Swift, s.Config.SwiftEnv, args...)
+	out, err := s.Runner.Run(ctx, swiftUploadTimeout, s.Config.Swift, s.Config.SwiftEnv, args...)
 	s.logger().Info("swift command output",
 		"container", target.Container,
 		"object", target.Object,
