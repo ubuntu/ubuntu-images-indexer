@@ -109,12 +109,42 @@ type Runner interface {
 	Run(ctx context.Context, timeout time.Duration, name string, env []string, args ...string) ([]byte, error)
 }
 
-// ExecRunner runs commands from PATH.
-type ExecRunner struct{}
+// ExecRunner runs commands from PATH. The zero value retries each command up
+// to commandAttempts times with exponential backoff.
+type ExecRunner struct {
+	// Attempts caps how many times a command is tried. Zero uses the default.
+	Attempts int
+	// BackoffBase is the wait before the first retry; it doubles after each
+	// failure. Zero uses the default.
+	BackoffBase time.Duration
+	// BackoffMax caps the wait between attempts. Zero uses the default.
+	BackoffMax time.Duration
+}
+
+func (r ExecRunner) attempts() int {
+	if r.Attempts > 0 {
+		return r.Attempts
+	}
+	return commandAttempts
+}
+
+func (r ExecRunner) backoffBase() time.Duration {
+	if r.BackoffBase > 0 {
+		return r.BackoffBase
+	}
+	return commandBackoffBase
+}
+
+func (r ExecRunner) backoffMax() time.Duration {
+	if r.BackoffMax > 0 {
+		return r.BackoffMax
+	}
+	return commandBackoffMax
+}
 
 // Output implements Runner.
-func (ExecRunner) Output(ctx context.Context, timeout time.Duration, name string, args ...string) ([]byte, error) {
-	return runWithRetry(ctx, timeout, name+" "+strings.Join(args, " "), func(ctx context.Context) ([]byte, error) {
+func (r ExecRunner) Output(ctx context.Context, timeout time.Duration, name string, args ...string) ([]byte, error) {
+	return runWithRetry(ctx, timeout, r.attempts(), r.backoffBase(), r.backoffMax(), name+" "+strings.Join(args, " "), func(ctx context.Context) ([]byte, error) {
 		var stderr bytes.Buffer
 		cmd := exec.CommandContext(ctx, name, args...)
 		cmd.Stderr = &stderr
@@ -127,8 +157,8 @@ func (ExecRunner) Output(ctx context.Context, timeout time.Duration, name string
 }
 
 // Run implements Runner.
-func (ExecRunner) Run(ctx context.Context, timeout time.Duration, name string, env []string, args ...string) ([]byte, error) {
-	return runWithRetry(ctx, timeout, name+" "+strings.Join(args, " "), func(ctx context.Context) ([]byte, error) {
+func (r ExecRunner) Run(ctx context.Context, timeout time.Duration, name string, env []string, args ...string) ([]byte, error) {
+	return runWithRetry(ctx, timeout, r.attempts(), r.backoffBase(), r.backoffMax(), name+" "+strings.Join(args, " "), func(ctx context.Context) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, name, args...)
 		if len(env) > 0 {
 			cmd.Env = append(os.Environ(), env...)
@@ -141,16 +171,16 @@ func (ExecRunner) Run(ctx context.Context, timeout time.Duration, name string, e
 	})
 }
 
-// runWithRetry runs fn up to commandAttempts times, bounding each attempt with
+// runWithRetry runs fn up to attempts times, bounding each attempt with
 // timeout and sleeping with exponential backoff between failures. A cancelled
 // parent context stops the retry loop immediately.
-func runWithRetry(ctx context.Context, timeout time.Duration, label string, fn func(context.Context) ([]byte, error)) ([]byte, error) {
+func runWithRetry(ctx context.Context, timeout time.Duration, attempts int, backoffBase, backoffMax time.Duration, label string, fn func(context.Context) ([]byte, error)) ([]byte, error) {
 	var (
 		out []byte
 		err error
 	)
-	backoff := commandBackoffBase
-	for attempt := 1; attempt <= commandAttempts; attempt++ {
+	backoff := backoffBase
+	for attempt := 1; attempt <= attempts; attempt++ {
 		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
 		out, err = fn(attemptCtx)
 		timedOut := attemptCtx.Err() == context.DeadlineExceeded
@@ -161,13 +191,13 @@ func runWithRetry(ctx context.Context, timeout time.Duration, label string, fn f
 		if timedOut {
 			err = fmt.Errorf("timed out after %s: %w", timeout, err)
 		}
-		if ctx.Err() != nil || attempt == commandAttempts {
+		if ctx.Err() != nil || attempt == attempts {
 			break
 		}
 		slog.Warn("external command failed; retrying",
 			"command", label,
 			"attempt", attempt,
-			"attempts", commandAttempts,
+			"attempts", attempts,
 			"backoff", backoff,
 			"err", err,
 		)
@@ -176,12 +206,12 @@ func runWithRetry(ctx context.Context, timeout time.Duration, label string, fn f
 			return out, err
 		case <-time.After(backoff):
 		}
-		backoff = min(2*backoff, commandBackoffMax)
+		backoff = min(2*backoff, backoffMax)
 	}
 	if ctx.Err() != nil {
 		return out, err
 	}
-	return out, fmt.Errorf("after %d attempts: %w", commandAttempts, err)
+	return out, fmt.Errorf("after %d attempts: %w", attempts, err)
 }
 
 // Result is the outcome of one planned target. Source is the source-relative

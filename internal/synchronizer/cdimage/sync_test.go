@@ -264,7 +264,7 @@ func (e *testEnv) sync(ctx context.Context, dryRun bool) (Summary, error) {
 		e.t.Fatal(err)
 	}
 	idx := index.New()
-	syncer := New(e.config(dryRun), e.store, idx)
+	syncer := fastSyncer(e.config(dryRun), e.store, idx)
 	syncer.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	return syncer.Run(ctx)
 }
@@ -326,7 +326,7 @@ func (e *testEnv) syncMulti(ctx context.Context, dryRun bool, sources []Source, 
 		Swift:       "swift",
 		Rsync:       "rsync",
 	}
-	syncer := New(cfg, e.store, index.New())
+	syncer := fastSyncer(cfg, e.store, index.New())
 	syncer.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	return syncer.Run(ctx)
 }
@@ -759,7 +759,7 @@ cp "$file" "$dst"
 	if err := os.WriteFile(env.listingPath, []byte(env.listing()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	syncer := New(env.config(false), env.store, index.New())
+	syncer := fastSyncer(env.config(false), env.store, index.New())
 	syncer.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	summary, err := syncer.Run(context.Background())
 	if err == nil {
@@ -822,7 +822,7 @@ cp "$file" "$dst"
 	if err := os.WriteFile(env.listingPath, []byte(env.listing()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	syncer := New(env.config(false), env.store, index.New())
+	syncer := fastSyncer(env.config(false), env.store, index.New())
 	syncer.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	summary, err := syncer.Run(context.Background())
 	if err == nil {
@@ -869,7 +869,7 @@ func TestSyncCancellationReportsAborted(t *testing.T) {
 	defer cancel()
 	st := &cancelingStorage{dirStorage: env.store, cancel: cancel}
 	st.remaining.Store(1)
-	syncer := New(env.config(false), st, index.New())
+	syncer := fastSyncer(env.config(false), st, index.New())
 	syncer.Config.Concurrency = 1
 	syncer.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 
@@ -986,6 +986,71 @@ func TestSyncMultipleSerials(t *testing.T) {
 	}
 }
 
+// fastSyncer builds a Syncer that fails external commands after a single
+// attempt. Tests deliberately break commands (an unexpected bsdtar input, a
+// refusing swift upload) and must not sleep through the production retry
+// backoff; retry behaviour itself is covered separately.
+func fastSyncer(cfg Config, st storage.Storage, idx *index.Index) *Syncer {
+	s := New(cfg, st, idx)
+	s.Runner = ExecRunner{Attempts: 1}
+	return s
+}
+
+func TestRunWithRetrySucceedsAfterFailures(t *testing.T) {
+	var calls int
+	out, err := runWithRetry(context.Background(), time.Second, 3, time.Microsecond, time.Microsecond, "test", func(context.Context) ([]byte, error) {
+		calls++
+		if calls < 3 {
+			return []byte("partial"), errors.New("transient")
+		}
+		return []byte("ok"), nil
+	})
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if calls != 3 {
+		t.Errorf("calls = %d; want 3", calls)
+	}
+	if string(out) != "ok" {
+		t.Errorf("output = %q; want %q", out, "ok")
+	}
+}
+
+func TestRunWithRetryExhaustsAttempts(t *testing.T) {
+	var calls int
+	_, err := runWithRetry(context.Background(), time.Second, 3, time.Microsecond, time.Microsecond, "test", func(context.Context) ([]byte, error) {
+		calls++
+		return nil, errors.New("boom")
+	})
+	if err == nil {
+		t.Fatal("retry succeeded; want an error")
+	}
+	if calls != 3 {
+		t.Errorf("calls = %d; want 3", calls)
+	}
+	if !strings.Contains(err.Error(), "after 3 attempts") {
+		t.Errorf("error = %q; want the attempt count", err)
+	}
+}
+
+func TestRunWithRetryStopsOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	calls := 0
+	_, err := runWithRetry(ctx, time.Second, 5, time.Hour, time.Hour, "test", func(context.Context) ([]byte, error) {
+		calls++
+		cancel()
+		return nil, context.Canceled
+	})
+	if err == nil {
+		t.Fatal("retry succeeded; want the cancellation")
+	}
+	if calls != 1 {
+		t.Errorf("calls = %d; want 1", calls)
+	}
+}
+
 type recordRunner struct {
 	name   string
 	env    []string
@@ -1099,7 +1164,7 @@ cp "$file" "$dst"
 	}
 	cfg := env.config(false)
 	cfg.Concurrency = 1
-	syncer := New(cfg, env.store, index.New())
+	syncer := fastSyncer(cfg, env.store, index.New())
 	syncer.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	summary, err := syncer.Run(context.Background())
 	if err != nil {
