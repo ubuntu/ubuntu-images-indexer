@@ -11,8 +11,10 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-# Location the charm writes the operator-supplied configuration to.
+# Locations the charm writes the operator-supplied configurations to. ubimi and
+# cdimage-sync are configured independently.
 CONFIG_PATH = Path("/etc/ubimi/config.toml")
+CDIMAGE_SYNC_CONFIG_PATH = Path("/etc/ubimi/cdimage-sync.toml")
 UNIT_DIR = Path("/etc/systemd/system")
 BIN_DIR = Path("/usr/bin")
 
@@ -37,10 +39,12 @@ class Indexer:
         self,
         *,
         config_path: Path = CONFIG_PATH,
+        cdimage_sync_config_path: Path = CDIMAGE_SYNC_CONFIG_PATH,
         unit_dir: Path = UNIT_DIR,
         bin_dir: Path = BIN_DIR,
     ):
         self.config_path = Path(config_path)
+        self.cdimage_sync_config_path = Path(cdimage_sync_config_path)
         self.unit_dir = Path(unit_dir)
         self.bin_dir = Path(bin_dir)
 
@@ -71,23 +75,26 @@ class Indexer:
     def configure(
         self,
         config: str | None,
+        cdimage_sync_config: str | None,
         *,
         ubimi_enabled: bool,
         cdimage_sync_enabled: bool,
     ) -> None:
-        """Write the configuration and apply the systemd enablement state."""
+        """Write the configurations and apply the systemd enablement state."""
         if config is not None:
-            self.write_config(config)
+            self.write_config(self.config_path, config)
+        if cdimage_sync_config is not None:
+            self.write_config(self.cdimage_sync_config_path, cdimage_sync_config)
         self.write_units()
         self._run(["systemctl", "daemon-reload"])
         self._apply(UBIMI_UNIT, enabled=ubimi_enabled)
         self._apply(CDIMAGE_SYNC_UNIT, enabled=cdimage_sync_enabled)
 
-    def write_config(self, content: str) -> None:
+    def write_config(self, path: Path, content: str) -> None:
         """Dump the supplied configuration file verbatim to disk."""
-        self.config_path.parent.mkdir(parents=True, exist_ok=True)
-        self.config_path.write_text(content, encoding="utf-8")
-        self.config_path.chmod(0o600)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        path.chmod(0o600)
 
     def write_units(self) -> None:
         """Install the systemd units for both provided binaries."""
@@ -114,7 +121,7 @@ class Indexer:
         return self._unit(
             description="Ubuntu images importer (cdimage-sync)",
             service_type="oneshot",
-            command=f"{self.bin_dir / 'cdimage-sync'} -config {self.config_path}",
+            command=f"{self.bin_dir / 'cdimage-sync'} -config {self.cdimage_sync_config_path}",
             restart=False,
         )
 

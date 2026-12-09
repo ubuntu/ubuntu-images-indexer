@@ -55,19 +55,24 @@ class UbuntuImagesIndexerCharm(ops.CharmBase):
             )
 
     def _on_config_changed(self, _):
-        """Dump the supplied configuration and apply the service enablement."""
+        """Dump the supplied configurations and apply the service enablement."""
         ubimi_enabled = bool(self.config.get("enable-ubimi", True))
         cdimage_sync_enabled = bool(self.config.get("enable-cdimage-sync", False))
         config = str(self.config.get("config") or "")
+        cdimage_sync_config = str(self.config.get("cdimage-sync-config") or "")
 
-        if (ubimi_enabled or cdimage_sync_enabled) and not config.strip():
-            self.unit.status = ops.BlockedStatus("missing the full ubimi configuration")
+        if ubimi_enabled and not config.strip():
+            self.unit.status = ops.BlockedStatus("missing the ubimi configuration")
+            return
+        if cdimage_sync_enabled and not cdimage_sync_config.strip():
+            self.unit.status = ops.BlockedStatus("missing the cdimage-sync configuration")
             return
 
         self.unit.status = ops.MaintenanceStatus("configuring ubimi")
         try:
             self._indexer.configure(
                 config if config else None,
+                cdimage_sync_config if cdimage_sync_config else None,
                 ubimi_enabled=ubimi_enabled,
                 cdimage_sync_enabled=cdimage_sync_enabled,
             )

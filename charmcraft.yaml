@@ -59,6 +59,7 @@ parts:
     stage:
       - README.md
       - config.example.toml
+      - config-synchronizer.toml
 
 config:
   options:
@@ -67,7 +68,14 @@ config:
       description: |
         The complete ubimi configuration file (TOML), written verbatim to
         `/etc/ubimi/config.toml`. See `config.example.toml` for the available
-        sections. The file is shared by both ubimi and cdimage-sync.
+        sections. This file only configures the ubimi indexer.
+    cdimage-sync-config:
+      type: string
+      description: |
+        The complete cdimage-sync configuration file (TOML), written verbatim
+        to `/etc/ubimi/cdimage-sync.toml`. See `config-synchronizer.toml` for
+        the available sections. This file only configures the cdimage-sync
+        importer and carries its own storage credentials.
     enable-ubimi:
       type: boolean
       default: true

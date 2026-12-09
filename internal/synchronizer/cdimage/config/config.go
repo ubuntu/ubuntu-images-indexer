@@ -1,0 +1,241 @@
+// Package config loads and validates the cdimage-sync configuration file.
+//
+// cdimage-sync is configured independently from ubimi: it reads its own file,
+// with its own [storage] credentials and [[sources]] tables, so the two
+// binaries never require each other's configuration.
+package config
+
+import (
+	"fmt"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+
+	"github.com/ubuntu/ubimi/internal/storage"
+)
+
+// Config is the top-level cdimage-sync configuration.
+type Config struct {
+	Storage     StorageConfig  `toml:"storage"`
+	Sources     []SourceConfig `toml:"sources"`
+	WorkDir     string         `toml:"work_dir"`
+	Concurrency int            `toml:"concurrency"`
+	DryRun      bool           `toml:"dry_run"`
+	Verify      *bool          `toml:"verify"`
+	Bsdtar      string         `toml:"bsdtar"`
+	Swift       string         `toml:"swift"`
+	Rsync       string         `toml:"rsync"`
+	Include     []string       `toml:"include"`
+	Exclude     []string       `toml:"exclude"`
+	SwiftArgs   []string       `toml:"swift_args"`
+}
+
+// SourceConfig is one upstream tree the importer mirrors. Name identifies the
+// source in logs, staging paths and the -source flag; Layout selects the source
+// path grammar. HTTPURL is the base the source-relative listing paths are
+// appended to.
+type SourceConfig struct {
+	Name     string   `toml:"name"`
+	Layout   string   `toml:"layout"`
+	RsyncURL string   `toml:"rsync_url"`
+	HTTPURL  string   `toml:"http_url"`
+	Include  []string `toml:"include"`
+	Exclude  []string `toml:"exclude"`
+}
+
+// sourceLayouts lists the source grammars cmd/cdimage-sync understands. It is
+// deliberately narrower than the vfs layouts: the canonical images layout has
+// no upstream tree to mirror.
+var sourceLayouts = []string{"cdimage", "releases", "old-releases"}
+
+// sourceNameRE constrains source names so they are safe as a single path
+// segment in logs, staging paths and the -source flag.
+var sourceNameRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// VerifyEnabled reports whether post-upload verification is on. Verification
+// defaults to true and can be disabled explicitly with verify = false.
+func (c Config) VerifyEnabled() bool {
+	return c.Verify == nil || *c.Verify
+}
+
+// StorageConfig describes how cdimage-sync reaches the object store. It is
+// independent from ubimi's storage configuration and carries no listing
+// concerns such as public_url: the swift CLI authenticates from it and the
+// verification index is built from the same credentials.
+type StorageConfig struct {
+	// AuthVersion selects the identity (Keystone) API version: 1, 2 or 3.
+	// Zero (the default) lets the client infer it from AuthURL.
+	AuthVersion   int    `toml:"auth_version"`
+	AuthURL       string `toml:"auth_url"`
+	User          string `toml:"user"`
+	Password      string `toml:"password"`
+	UserDomain    string `toml:"user_domain"`
+	Project       string `toml:"project"`
+	ProjectDomain string `toml:"project_domain"`
+	Region        string `toml:"region"`
+	// StorageURL optionally pins the object-store endpoint used by the swift
+	// CLI. When empty the swift client discovers it from the service catalog.
+	StorageURL string `toml:"storage_url"`
+}
+
+// Options returns the storage options the verification index is built from.
+func (s StorageConfig) Options() storage.Options {
+	return storage.Options{
+		AuthVersion:   s.AuthVersion,
+		AuthURL:       s.AuthURL,
+		User:          s.User,
+		Password:      s.Password,
+		UserDomain:    s.UserDomain,
+		Project:       s.Project,
+		ProjectDomain: s.ProjectDomain,
+		Region:        s.Region,
+	}
+}
+
+// SwiftEnv returns the OS_* environment variables the swift CLI reads for
+// authentication. Optional values are omitted so the client can apply its own
+// defaults; in particular, OS_STORAGE_URL is only set when the endpoint is
+// pinned in the configuration.
+func (s StorageConfig) SwiftEnv() []string {
+	env := []string{
+		"OS_AUTH_URL=" + s.AuthURL,
+		"OS_USERNAME=" + s.User,
+		"OS_PASSWORD=" + s.Password,
+	}
+	for _, opt := range []struct{ name, value string }{
+		{"OS_USER_DOMAIN_NAME", s.UserDomain},
+		{"OS_PROJECT_NAME", s.Project},
+		{"OS_PROJECT_DOMAIN_NAME", s.ProjectDomain},
+		{"OS_REGION_NAME", s.Region},
+		{"OS_STORAGE_URL", s.StorageURL},
+	} {
+		if opt.value != "" {
+			env = append(env, opt.name+"="+opt.value)
+		}
+	}
+	return env
+}
+
+// effectiveAuthVersion returns the identity API version in use: an explicit
+// AuthVersion wins, otherwise it is inferred from AuthURL the same way the
+// swift client does. Zero means it could not be determined.
+func (s StorageConfig) effectiveAuthVersion() int {
+	if s.AuthVersion != 0 {
+		return s.AuthVersion
+	}
+	switch {
+	case strings.Contains(s.AuthURL, "v3"):
+		return 3
+	case strings.Contains(s.AuthURL, "v2"):
+		return 2
+	case strings.Contains(s.AuthURL, "v1"):
+		return 1
+	default:
+		return 0
+	}
+}
+
+// Load reads, defaults and validates the configuration at path. Unknown keys
+// are rejected so that a stale or misspelled key is a load error rather than
+// being silently ignored.
+func Load(path string) (*Config, error) {
+	var c Config
+	md, err := toml.DecodeFile(path, &c)
+	if err != nil {
+		return nil, fmt.Errorf("decode %s: %w", path, err)
+	}
+	if undecoded := md.Undecoded(); len(undecoded) > 0 {
+		keys := make([]string, 0, len(undecoded))
+		for _, k := range undecoded {
+			keys = append(keys, k.String())
+		}
+		return nil, fmt.Errorf("invalid config %s: unknown key(s): %s", path, strings.Join(keys, ", "))
+	}
+	c.applyDefaults()
+	if err := c.validate(); err != nil {
+		return nil, fmt.Errorf("invalid config %s: %w", path, err)
+	}
+	return &c, nil
+}
+
+func (c *Config) applyDefaults() {
+	for i := range c.Sources {
+		src := &c.Sources[i]
+		src.HTTPURL = strings.TrimRight(src.HTTPURL, "/")
+	}
+	if c.WorkDir == "" {
+		c.WorkDir = "/var/tmp/cdimage-sync"
+	}
+	if c.Concurrency == 0 {
+		c.Concurrency = 4
+	}
+	if c.Bsdtar == "" {
+		c.Bsdtar = "bsdtar"
+	}
+	if c.Swift == "" {
+		c.Swift = "swift"
+	}
+	if c.Rsync == "" {
+		c.Rsync = "rsync"
+	}
+}
+
+func (c *Config) validate() error {
+	s := c.Storage
+	switch {
+	case s.AuthURL == "":
+		return fmt.Errorf("storage.auth_url is required")
+	case s.User == "":
+		return fmt.Errorf("storage.user is required")
+	case s.Password == "":
+		return fmt.Errorf("storage.password is required")
+	case s.AuthVersion < 0 || s.AuthVersion > 3:
+		return fmt.Errorf("storage.auth_version %d is invalid, want 1, 2 or 3 (or unset to infer it from auth_url)", s.AuthVersion)
+	}
+	// v2 and v3 authenticate against a project (tenant); v1 does not.
+	if v := s.effectiveAuthVersion(); (v == 2 || v == 3) && s.Project == "" {
+		return fmt.Errorf("storage.project is required for auth version %d", v)
+	}
+	if s.StorageURL != "" {
+		if u, err := url.Parse(s.StorageURL); err != nil || !u.IsAbs() {
+			return fmt.Errorf("storage.storage_url %q must be an absolute URL", s.StorageURL)
+		}
+	}
+	if len(c.Sources) == 0 {
+		return fmt.Errorf("sources is required")
+	}
+	if c.Concurrency < 1 {
+		return fmt.Errorf("concurrency %d is invalid, want at least 1", c.Concurrency)
+	}
+	if c.WorkDir == "" {
+		return fmt.Errorf("work_dir is required")
+	}
+	names := make(map[string]bool, len(c.Sources))
+	for i, src := range c.Sources {
+		prefix := fmt.Sprintf("sources[%d]", i)
+		switch {
+		case src.Name == "":
+			return fmt.Errorf("%s.name is required", prefix)
+		case src.Name == "." || src.Name == "..":
+			return fmt.Errorf("%s.name %q is not a safe directory name", prefix, src.Name)
+		case !sourceNameRE.MatchString(src.Name):
+			return fmt.Errorf("%s.name %q must match %s", prefix, src.Name, sourceNameRE)
+		case names[src.Name]:
+			return fmt.Errorf("%s.name %q is not unique", prefix, src.Name)
+		}
+		names[src.Name] = true
+		if !slices.Contains(sourceLayouts, src.Layout) {
+			return fmt.Errorf("%s.layout %q is unknown, want one of %s", prefix, src.Layout, strings.Join(sourceLayouts, ", "))
+		}
+		if src.RsyncURL == "" {
+			return fmt.Errorf("%s.rsync_url is required", prefix)
+		}
+		if u, err := url.Parse(src.HTTPURL); err != nil || !u.IsAbs() {
+			return fmt.Errorf("%s.http_url %q must be an absolute URL", prefix, src.HTTPURL)
+		}
+	}
+	return nil
+}

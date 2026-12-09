@@ -16,10 +16,10 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/ubuntu/ubimi/internal/config"
 	"github.com/ubuntu/ubimi/internal/index"
 	"github.com/ubuntu/ubimi/internal/storage"
 	"github.com/ubuntu/ubimi/internal/synchronizer/cdimage"
+	syncconfig "github.com/ubuntu/ubimi/internal/synchronizer/cdimage/config"
 )
 
 func main() {
@@ -30,7 +30,7 @@ func run() int {
 	fs := flag.NewFlagSet("cdimage-sync", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 
-	configPath := fs.String("config", "config.toml", "path to the configuration file")
+	configPath := fs.String("config", "config-synchronizer.toml", "path to the configuration file")
 	dryRun := fs.Bool("dry-run", false, "print the canonical target plan without downloading or uploading")
 	jsonOut := fs.Bool("json", false, "emit a machine-readable plan/summary")
 	verify := fs.Bool("verify", false, "verify every source path through the vfs after upload")
@@ -45,7 +45,7 @@ func run() int {
 		return 2
 	}
 
-	cfg, err := config.Load(*configPath)
+	cfg, err := syncconfig.Load(*configPath)
 	if err != nil {
 		slog.Error("load config", "err", err)
 		return 2
@@ -53,23 +53,23 @@ func run() int {
 
 	set := make(map[string]bool)
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
-	sources, err := selectSources(cfg.CDImageSync.Sources, *sourceNames)
+	sources, err := selectSources(cfg.Sources, *sourceNames)
 	if err != nil {
 		slog.Error("select sources", "err", err)
 		return 2
 	}
 	syncCfg := cdimage.Config{
 		Sources:     sources,
-		WorkDir:     cfg.CDImageSync.WorkDir,
-		Concurrency: cfg.CDImageSync.Concurrency,
-		DryRun:      cfg.CDImageSync.DryRun,
-		Verify:      cfg.CDImageSync.VerifyEnabled(),
-		Bsdtar:      cfg.CDImageSync.Bsdtar,
-		Swift:       cfg.CDImageSync.Swift,
-		Rsync:       cfg.CDImageSync.Rsync,
-		Include:     cfg.CDImageSync.Include,
-		Exclude:     cfg.CDImageSync.Exclude,
-		SwiftArgs:   cfg.CDImageSync.SwiftArgs,
+		WorkDir:     cfg.WorkDir,
+		Concurrency: cfg.Concurrency,
+		DryRun:      cfg.DryRun,
+		Verify:      cfg.VerifyEnabled(),
+		Bsdtar:      cfg.Bsdtar,
+		Swift:       cfg.Swift,
+		Rsync:       cfg.Rsync,
+		Include:     cfg.Include,
+		Exclude:     cfg.Exclude,
+		SwiftArgs:   cfg.SwiftArgs,
 		SwiftEnv:    cfg.Storage.SwiftEnv(),
 		Limit:       *limit,
 		Filter:      *filter,
@@ -111,9 +111,9 @@ func run() int {
 
 // selectSources returns the configured sources, optionally narrowed to the
 // comma-separated names given with -source.
-func selectSources(all []config.SourceConfig, names string) ([]cdimage.Source, error) {
+func selectSources(all []syncconfig.SourceConfig, names string) ([]cdimage.Source, error) {
 	if len(all) == 0 {
-		return nil, fmt.Errorf("no cdimage_sync.sources configured")
+		return nil, fmt.Errorf("no sources configured")
 	}
 	wanted := make(map[string]bool)
 	if names != "" {

@@ -75,19 +75,19 @@ their modification-time serial.
 ```sh
 # Prerequisites: rsync, bsdtar (libarchive-tools) and the swift client.
 go build ./cmd/cdimage-sync
-./cdimage-sync -config config.toml -dry-run
-./cdimage-sync -config config.toml
+./cdimage-sync -config config-synchronizer.toml -dry-run
+./cdimage-sync -config config-synchronizer.toml
 ```
 
-Configuration lives in the `[cdimage_sync]` section and reuses the `[storage]`
-credentials, which are passed to the `swift` CLI as `OS_*` environment
-variables. Each upstream tree is a `[[cdimage_sync.sources]]` table; `name` is
-required and unique, and `layout` selects the source path grammar. The old
-top-level `rsync_url`/`http_url` keys are no longer accepted; move them into a
-`cdimage` source table:
+cdimage-sync has its own configuration file, independent from ubimi's: it
+carries a `[storage]` section whose credentials are passed to the `swift` CLI
+as `OS_*` environment variables. Each upstream tree is a `[[sources]]` table;
+`name` is required and unique, and `layout` selects the source path grammar.
+The former `[cdimage_sync]` section, its reused credentials and the top-level
+`rsync_url`/`http_url` keys are no longer accepted; move each source into its
+own `[[sources]]` table:
 
 ```toml
-[cdimage_sync]
 work_dir    = "/var/tmp/cdimage-sync"
 concurrency = 4
 dry_run     = false
@@ -96,19 +96,27 @@ bsdtar      = "bsdtar"
 swift       = "swift"
 rsync       = "rsync"
 
-[[cdimage_sync.sources]]
+[storage]
+auth_url = "https://keystone.example.com/v3"
+user     = "cdimage-sync"
+password = "secret"
+project  = "images"
+# Optional Swift endpoint for the `swift` CLI; unset to discover it.
+# storage_url = "https://radosgw.example.com/swift/v1/AUTH_account"
+
+[[sources]]
 name      = "cdimage"
 layout    = "cdimage"
 rsync_url = "rsync://cdimage.ubuntu.com/cdimage"
 http_url  = "https://cdimage.ubuntu.com"
 
-[[cdimage_sync.sources]]
+[[sources]]
 name      = "releases"
 layout    = "releases"
 rsync_url = "rsync://cdimage.ubuntu.com/releases"
 http_url  = "https://releases.ubuntu.com"
 
-[[cdimage_sync.sources]]
+[[sources]]
 name      = "old-releases"
 layout    = "old-releases"
 rsync_url = "rsync://cdimage.ubuntu.com/old-releases/releases/"
@@ -124,14 +132,14 @@ separately so routine runs stay small:
 
 ```sh
 # Inspect the plan first, then import a small sample.
-./cdimage-sync -config config.toml -source old-releases -dry-run -json > /tmp/old-releases.json
-./cdimage-sync -config config.toml -source old-releases -limit 3
+./cdimage-sync -config config-synchronizer.toml -source old-releases -dry-run -json > /tmp/old-releases.json
+./cdimage-sync -config config-synchronizer.toml -source old-releases -limit 3
 
 # Import releases.ubuntu.com on its own.
-./cdimage-sync -config config.toml -source releases
+./cdimage-sync -config config-synchronizer.toml -source releases
 
 # Keep every configured tree current.
-./cdimage-sync -config config.toml
+./cdimage-sync -config config-synchronizer.toml
 ```
 
 Useful flags:
@@ -210,10 +218,12 @@ discard the patch, which that test detects.
 
 ## Configuration
 
-See [`config.example.toml`](config.example.toml) for a full example. Unknown
-keys are rejected at load time, so a stale or misspelled section fails fast
-rather than being ignored. ubimi authenticates against Keystone (identity API
-v1, v2 or v3 — inferred from `auth_url`, or pinned with `auth_version`),
+See [`config.example.toml`](config.example.toml) for a full ubimi example and
+[`config-synchronizer.toml`](config-synchronizer.toml) for the separate
+cdimage-sync configuration. The two binaries never share a configuration file.
+Unknown keys are rejected at load time, so a stale or misspelled section fails
+fast rather than being ignored. ubimi authenticates against Keystone (identity
+API v1, v2 or v3 — inferred from `auth_url`, or pinned with `auth_version`),
 discovers the `object-store` (Swift) endpoint from the service catalog,
 enumerates every container in the account, and crawls them into an in-memory
 index. Listing links and redirects are built from the
@@ -280,16 +290,18 @@ wanted, but it is not used by the machine charm.
 juju deploy ./ubuntu-images-indexer_amd64.charm
 ```
 
-The charm takes the complete `config.toml` as a single option and writes it
-verbatim to `/etc/ubimi/config.toml`:
+The charm takes each binary's complete configuration as its own option and
+writes it verbatim: ubimi's to `/etc/ubimi/config.toml`, cdimage-sync's to
+`/etc/ubimi/cdimage-sync.toml`:
 
 ```sh
 juju config ubuntu-images-indexer config="$(cat config.toml)"
+juju config ubuntu-images-indexer cdimage-sync-config="$(cat config-synchronizer.toml)"
 ```
 
-Each provided binary has its own boolean and its own systemd unit. ubimi is
-enabled by default; cdimage-sync is disabled by default because it is a
-one-shot importer:
+Each provided binary has its own boolean, its own configuration option and its
+own systemd unit. ubimi is enabled by default; cdimage-sync is disabled by
+default because it is a one-shot importer:
 
 ```sh
 juju config ubuntu-images-indexer enable-ubimi=true
@@ -297,7 +309,7 @@ juju config ubuntu-images-indexer enable-cdimage-sync=false
 ```
 
 The units are `ubimi.service` and `cdimage-sync.service` under
-`/etc/systemd/system`. The per-host `[layouts]` table is part of the supplied
+`/etc/systemd/system`. The per-host `[layouts]` table is part of the ubimi
 configuration, so it is fully available through the charm.
 
 #### Refreshing the `CHARMHUB_TOKEN`
