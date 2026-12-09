@@ -31,8 +31,10 @@ served the object bytes through ubimi.
 
 The architecture of ubimi keeps the object-store calls abstracted behind a
 generic "storage" interface, implemented with rclone, so ubimi and cdimage-sync
-share one storage tool. The HTTP and rsync listeners both render the canonical
-images tree through a `vfs.Layout`, which projects the legacy
+share one storage tool. Every rclone invocation is bounded by a timeout and
+retried with exponential backoff; an interrupted object stream resumes from
+the byte offset it reached. The HTTP and rsync listeners both render the
+canonical images tree through a `vfs.Layout`, which projects the legacy
 `cdimage.ubuntu.com`, `releases.ubuntu.com` and `old-releases.ubuntu.com` trees
 out of it, so the same semantic model serves both the old and the current
 layouts.

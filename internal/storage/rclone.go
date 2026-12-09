@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/url"
 	"os"
 	"os/exec"
@@ -16,6 +17,25 @@ import (
 	"strings"
 	"sync"
 	"time"
+)
+
+// External command execution limits, mirroring the cdimage synchronizer. Every
+// rclone invocation is bounded by a timeout and retried with exponential
+// backoff so a transient network or service failure does not abort a crawl or
+// stream.
+const (
+	commandAttempts    = 10
+	commandBackoffBase = time.Second
+	commandBackoffMax  = time.Minute
+
+	// lsf enumerates the buckets in the account.
+	containersTimeout = 10 * time.Minute
+	// lsjson crawls one large bucket.
+	listTimeout = 30 * time.Minute
+	// lsjson --stat looks up a single object for the add-only gate.
+	statTimeout = 2 * time.Minute
+	// cat streams one object; a timeout retries from the current offset.
+	openTimeout = 30 * time.Minute
 )
 
 // CommandRunner executes the rclone commands the storage backend needs. It is
@@ -149,6 +169,14 @@ type Rclone struct {
 	remote    string
 	publicURL string
 	Runner    CommandRunner
+
+	// Attempts caps how many times a command is tried. Zero uses the default.
+	Attempts int
+	// BackoffBase is the wait before the first retry; it doubles after each
+	// failure. Zero uses the default.
+	BackoffBase time.Duration
+	// BackoffMax caps the wait between attempts. Zero uses the default.
+	BackoffMax time.Duration
 }
 
 // New returns an rclone-backed storage for the given options.
@@ -170,6 +198,27 @@ func New(opts Options) *Rclone {
 	}
 }
 
+func (s *Rclone) attempts() int {
+	if s.Attempts > 0 {
+		return s.Attempts
+	}
+	return commandAttempts
+}
+
+func (s *Rclone) backoffBase() time.Duration {
+	if s.BackoffBase > 0 {
+		return s.BackoffBase
+	}
+	return commandBackoffBase
+}
+
+func (s *Rclone) backoffMax() time.Duration {
+	if s.BackoffMax > 0 {
+		return s.BackoffMax
+	}
+	return commandBackoffMax
+}
+
 // lsjsonEntry is the subset of rclone's lsjson output the index uses.
 type lsjsonEntry struct {
 	Path     string    `json:"Path"`
@@ -183,7 +232,7 @@ type lsjsonEntry struct {
 // Containers implements Storage. Buckets are the directories at the remote
 // root, so a non-recursive directory listing is enough.
 func (s *Rclone) Containers(ctx context.Context) ([]string, error) {
-	out, err := s.output(ctx, "lsf", s.remote, "--dirs-only", "--format", "p")
+	out, err := s.output(ctx, containersTimeout, "lsf", s.remote, "--dirs-only", "--format", "p")
 	if err != nil {
 		return nil, fmt.Errorf("list containers: %w", err)
 	}
@@ -201,7 +250,7 @@ func (s *Rclone) Containers(ctx context.Context) ([]string, error) {
 // List implements Storage. It decodes one recursive JSON listing per
 // container.
 func (s *Rclone) List(ctx context.Context, container string, fn func(Object) error) error {
-	out, err := s.output(ctx, "lsjson", s.remotePath(container), "--recursive", "--files-only")
+	out, err := s.output(ctx, listTimeout, "lsjson", s.remotePath(container), "--recursive", "--files-only")
 	if err != nil {
 		return fmt.Errorf("list %s: %w", container, err)
 	}
@@ -230,7 +279,7 @@ func (s *Rclone) List(ctx context.Context, container string, fn func(Object) err
 
 // Stat implements Storage. A missing object is reported as (zero, false, nil).
 func (s *Rclone) Stat(ctx context.Context, container, object string) (Object, bool, error) {
-	out, err := s.output(ctx, "lsjson", s.remotePath(container, object), "--stat")
+	out, err := s.output(ctx, statTimeout, "lsjson", s.remotePath(container, object), "--stat")
 	if err != nil {
 		if isNotFound(err) {
 			return Object{}, false, nil
@@ -253,21 +302,197 @@ func (s *Rclone) URL(container, object string) string {
 }
 
 // Open implements Storage. rclone cat shares the same remote path grammar as
-// the listing commands and supports byte offsets.
+// the listing commands and supports byte offsets. Each attempt is bounded by a
+// timeout; a failed stream is retried from the byte offset reached so far.
 func (s *Rclone) Open(ctx context.Context, container, object string, offset int64) (io.ReadCloser, error) {
-	args := []string{"cat", s.remotePath(container, object)}
-	if offset > 0 {
-		args = append(args, "--offset", strconv.FormatInt(offset, 10))
+	r := &retryingReader{
+		ctx:       ctx,
+		s:         s,
+		container: container,
+		object:    object,
+		offset:    offset,
+		backoff:   s.backoffBase(),
 	}
-	rc, err := s.runner().Open(ctx, s.bin, s.env, args...)
-	if err != nil {
+	if err := r.open(); err != nil {
 		return nil, fmt.Errorf("open %s/%s: %w", container, object, err)
 	}
-	return rc, nil
+	return r, nil
 }
 
-func (s *Rclone) output(ctx context.Context, args ...string) ([]byte, error) {
-	return s.runner().Output(ctx, s.bin, s.env, args...)
+func (s *Rclone) output(ctx context.Context, timeout time.Duration, args ...string) ([]byte, error) {
+	label := s.bin + " " + strings.Join(args, " ")
+	return runWithRetry(ctx, timeout, s.attempts(), s.backoffBase(), s.backoffMax(), label, func(ctx context.Context) ([]byte, error) {
+		return s.runner().Output(ctx, s.bin, s.env, args...)
+	})
+}
+
+// retryingReader streams one rclone cat invocation at a time and resumes from
+// the current offset when an attempt fails or times out.
+type retryingReader struct {
+	ctx       context.Context
+	s         *Rclone
+	container string
+	object    string
+	offset    int64
+
+	rc       io.ReadCloser
+	cancel   context.CancelFunc
+	done     bool
+	failures int
+	backoff  time.Duration
+}
+
+func (r *retryingReader) open() error {
+	for {
+		attemptCtx, cancel := context.WithTimeout(r.ctx, openTimeout)
+		args := r.args()
+		rc, err := r.s.runner().Open(attemptCtx, r.s.bin, r.s.env, args...)
+		if err == nil {
+			r.rc = rc
+			r.cancel = cancel
+			return nil
+		}
+		cancel()
+		if !r.retry(err, r.s.bin+" "+strings.Join(args, " ")) {
+			return err
+		}
+	}
+}
+
+func (r *retryingReader) Read(p []byte) (int, error) {
+	for {
+		if r.done {
+			return 0, io.EOF
+		}
+		if r.rc == nil {
+			if err := r.open(); err != nil {
+				return 0, err
+			}
+		}
+		n, err := r.rc.Read(p)
+		if n > 0 {
+			r.offset += int64(n)
+			r.failures = 0
+			r.backoff = r.s.backoffBase()
+			if err != nil {
+				r.closeCurrent()
+				if err == io.EOF {
+					r.done = true
+				}
+			}
+			return n, nil
+		}
+		if err == nil {
+			return 0, nil
+		}
+		r.closeCurrent()
+		if err == io.EOF {
+			return 0, io.EOF
+		}
+		if !r.retry(err, r.s.bin+" "+strings.Join(r.args(), " ")) {
+			return 0, err
+		}
+	}
+}
+
+func (r *retryingReader) Close() error {
+	r.done = true
+	r.closeCurrent()
+	return nil
+}
+
+func (r *retryingReader) args() []string {
+	args := []string{"cat", r.s.remotePath(r.container, r.object)}
+	if r.offset > 0 {
+		args = append(args, "--offset", strconv.FormatInt(r.offset, 10))
+	}
+	return args
+}
+
+func (r *retryingReader) closeCurrent() {
+	if r.rc != nil {
+		_ = r.rc.Close()
+		r.rc = nil
+	}
+	if r.cancel != nil {
+		r.cancel()
+		r.cancel = nil
+	}
+}
+
+func (r *retryingReader) retry(err error, label string) bool {
+	if isNotFound(err) || r.ctx.Err() != nil {
+		return false
+	}
+	if r.failures >= r.s.attempts() {
+		return false
+	}
+	r.failures++
+	backoff := r.backoff
+	if backoff <= 0 {
+		backoff = r.s.backoffBase()
+	}
+	slog.Warn("rclone command failed; retrying",
+		"command", label,
+		"attempt", r.failures,
+		"attempts", r.s.attempts(),
+		"backoff", backoff,
+		"err", err,
+	)
+	select {
+	case <-r.ctx.Done():
+		return false
+	case <-time.After(backoff):
+	}
+	r.backoff = min(2*r.backoff, r.s.backoffMax())
+	return true
+}
+
+// runWithRetry runs fn up to attempts times, bounding each attempt with timeout
+// and sleeping with exponential backoff between failures. A cancelled parent
+// context stops the retry loop immediately. A missing object is final: it is
+// the normal add-only gate result, not a transient failure.
+func runWithRetry(ctx context.Context, timeout time.Duration, attempts int, backoffBase, backoffMax time.Duration, label string, fn func(context.Context) ([]byte, error)) ([]byte, error) {
+	var (
+		out []byte
+		err error
+	)
+	backoff := backoffBase
+	for attempt := 1; attempt <= attempts; attempt++ {
+		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
+		out, err = fn(attemptCtx)
+		timedOut := attemptCtx.Err() == context.DeadlineExceeded
+		cancel()
+		if err == nil {
+			return out, nil
+		}
+		if timedOut {
+			err = fmt.Errorf("timed out after %s: %w", timeout, err)
+		}
+		if ctx.Err() != nil || isNotFound(err) {
+			return out, err
+		}
+		if attempt == attempts {
+			break
+		}
+		slog.Warn("rclone command failed; retrying",
+			"command", label,
+			"attempt", attempt,
+			"attempts", attempts,
+			"backoff", backoff,
+			"err", err,
+		)
+		select {
+		case <-ctx.Done():
+			return out, err
+		case <-time.After(backoff):
+		}
+		backoff = min(2*backoff, backoffMax)
+	}
+	if ctx.Err() != nil {
+		return out, err
+	}
+	return out, fmt.Errorf("after %d attempts: %w", attempts, err)
 }
 
 func (s *Rclone) runner() CommandRunner {
