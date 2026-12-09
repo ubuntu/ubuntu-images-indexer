@@ -47,14 +47,14 @@ type Config struct {
 	DryRun      bool
 	Verify      bool
 	Bsdtar      string
-	Swift       string
+	Rclone      string
 	Rsync       string
 	Include     []string
 	Exclude     []string
-	SwiftArgs   []string
-	// SwiftEnv is passed to the swift CLI, typically the OS_* authentication
-	// variables from the storage configuration.
-	SwiftEnv []string
+	RcloneArgs  []string
+	// RcloneEnv is passed to rclone, typically the RCLONE_S3_* authentication
+	// and multipart variables built from the S3 configuration.
+	RcloneEnv []string
 	// Limit and Filter are debugging aids: Limit caps the number of selected
 	// source files, Filter keeps only paths containing the substring. They
 	// apply globally, after per-source selection.
@@ -72,8 +72,8 @@ func (c *Config) normalize() {
 	if c.Bsdtar == "" {
 		c.Bsdtar = "bsdtar"
 	}
-	if c.Swift == "" {
-		c.Swift = "swift"
+	if c.Rclone == "" {
+		c.Rclone = "rclone"
 	}
 	if c.Rsync == "" {
 		c.Rsync = "rsync"
@@ -92,12 +92,12 @@ const (
 	rsyncListTimeout = 10 * time.Minute
 	// bsdtar reads one small member from a staged ISO.
 	bsdtarTimeout = time.Minute
-	// swift uploads whole images and may segment multi-gigabyte files.
-	swiftUploadTimeout = 20 * time.Minute
+	// rclone uploads whole images and splits large files into multipart parts.
+	rcloneUploadTimeout = 20 * time.Minute
 )
 
 // Runner executes external commands. It is an interface so the pipeline can be
-// tested without real rsync, bsdtar or swift binaries.
+// tested without real rsync, bsdtar or rclone binaries.
 type Runner interface {
 	// Output returns the command's standard output and includes stderr in the
 	// error when the command fails. Each attempt is limited to timeout.
@@ -1241,12 +1241,17 @@ func (s *Syncer) parseSums(ctx context.Context, sourceName, source string) (map[
 }
 
 func (s *Syncer) upload(ctx context.Context, target Target, local string) error {
-	args := []string{"upload", target.Container, local, "--object-name", target.Object}
-	args = append(args, s.Config.SwiftArgs...)
+	// The :s3: on-the-fly backend is configured entirely through RcloneEnv.
+	// copyto writes to the exact object name rather than a directory, and
+	// rclone transparently switches to S3 multipart uploads above the
+	// configured cutoff, so large ISOs no longer need Swift SLO segments.
+	remote := ":s3:" + strings.Trim(target.Container+"/"+strings.TrimLeft(target.Object, "/"), "/")
+	args := []string{"copyto", local, remote}
+	args = append(args, s.Config.RcloneArgs...)
 	s.logger().Info("uploading object", "container", target.Container, "object", target.Object, "source", target.Source, "source_name", target.SourceName)
 	start := time.Now()
-	out, err := s.Runner.Run(ctx, swiftUploadTimeout, s.Config.Swift, s.Config.SwiftEnv, args...)
-	s.logger().Info("swift command output",
+	out, err := s.Runner.Run(ctx, rcloneUploadTimeout, s.Config.Rclone, s.Config.RcloneEnv, args...)
+	s.logger().Info("rclone command output",
 		"container", target.Container,
 		"object", target.Object,
 		"output", strings.TrimSpace(string(out)),

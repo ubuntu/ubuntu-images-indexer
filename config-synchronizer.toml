@@ -3,18 +3,19 @@
 # cdimage-sync is the one-shot importer for released Ubuntu artifacts
 # (cmd/cdimage-sync). It inventories every configured upstream tree with rsync,
 # downloads changed or missing files over HTTP, translates them into the
-# canonical images tree ubimi serves, and uploads them with the swift CLI. It
-# never deletes or updates an existing canonical object.
+# canonical images tree ubimi serves, and uploads them with rclone over the S3
+# API. It never deletes or updates an existing canonical object.
 #
-# This file only configures cdimage-sync: it has its own [storage] credentials
-# and is independent from the ubimi indexer's configuration (config.toml).
+# This file only configures cdimage-sync: it has its own [storage] and [s3]
+# credentials and is independent from the ubimi indexer's configuration
+# (config.toml).
 
 work_dir    = "/var/tmp/cdimage-sync"
 concurrency = 4
 dry_run     = false
 verify      = true
 bsdtar      = "bsdtar"
-swift       = "swift"
+rclone      = "rclone"
 rsync       = "rsync"
 
 # Optional extra include/exclude globs applied on top of the built-in
@@ -24,9 +25,8 @@ rsync       = "rsync"
 # include = ["*/releases/*/release/*", "ubuntu-core/*/stable/*/*"]
 # exclude = ["*/netboot/*", "netboot/*"]
 
-# Extra arguments appended to every `swift upload` command, for example SLO
-# options for large ISOs.
-# swift_args = []
+# Extra arguments appended to every `rclone copyto` command.
+# rclone_args = []
 
 [storage]
 # Identity (Keystone) API version: 1, 2 or 3. Leave unset to infer it from
@@ -44,9 +44,23 @@ password       = "testing"
 # project_domain = "Default"
 # region         = "RegionOne"
 
-# Optional Swift storage endpoint for the `swift` CLI. Leave unset to discover
-# it from the Keystone catalog.
-# storage_url = "https://radosgw.example.com/swift/v1/AUTH_account"
+# S3 API credentials and multipart settings used by rclone for uploads. They
+# are separate from the Swift credentials above: RadosGW exposes both APIs, and
+# the read-only verification index stays on Swift.
+[s3]
+# rclone's S3 provider quirks. "Ceph" is the RadosGW profile; use "AWS" or
+# "Other" for another S3-compatible store.
+provider = "Ceph"
+endpoint = "http://127.0.0.1:8080/"
+access_key_id     = "test:tester"
+secret_access_key = "testing"
+
+# Files above upload_cutoff are uploaded as S3 multipart uploads instead of
+# Swift SLO objects; chunk_size is the size of each part and upload_concurrency
+# is how many parts are in flight at once. Sizes accept K, M, G and T suffixes.
+upload_cutoff      = "1G"
+chunk_size         = "64M"
+upload_concurrency = 4
 
 # Every upstream tree to mirror. name is required, unique and safe as a
 # directory name; layout selects the source path grammar. The HTTP base is the

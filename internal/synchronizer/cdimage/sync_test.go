@@ -132,7 +132,7 @@ type testEnv struct {
 	store       dirStorage
 	httpBase    string
 	requests    *atomic.Int64
-	swiftLog    string
+	rcloneLog   string
 	workDir     string
 	listingPath string
 	files       map[string]testSource
@@ -146,7 +146,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		dir:         dir,
 		store:       dirStorage{root: filepath.Join(dir, "store")},
 		workDir:     filepath.Join(dir, "work"),
-		swiftLog:    filepath.Join(dir, "swift.log"),
+		rcloneLog:   filepath.Join(dir, "rclone.log"),
 		listingPath: filepath.Join(dir, "listing"),
 		files:       make(map[string]testSource),
 	}
@@ -167,16 +167,17 @@ case "$3" in
     ;;
 esac
 `)
-	env.writeScript("swift", fmt.Sprintf(`#!/bin/sh
+	env.writeScript("rclone", fmt.Sprintf(`#!/bin/sh
 set -e
 echo "$@" >> %q
-container="$2"
-file="$3"
-object="$5"
+remote="$3"
+path="${remote#:s3:}"
+container=$(echo "$path" | cut -d/ -f1)
+object=${path#"$container"/}
 dst=%q/"$container"/"$object"
 mkdir -p "$(dirname "$dst")"
-cp "$file" "$dst"
-`, env.swiftLog, env.store.root))
+cp "$2" "$dst"
+`, env.rcloneLog, env.store.root))
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		env.requests.Add(1)
@@ -254,7 +255,7 @@ func (e *testEnv) config(dryRun bool) Config {
 		DryRun:      dryRun,
 		Verify:      true,
 		Bsdtar:      "bsdtar",
-		Swift:       "swift",
+		Rclone:      "rclone",
 		Rsync:       "rsync",
 	}
 }
@@ -323,7 +324,7 @@ func (e *testEnv) syncMulti(ctx context.Context, dryRun bool, sources []Source, 
 		DryRun:      dryRun,
 		Verify:      true,
 		Bsdtar:      "bsdtar",
-		Swift:       "swift",
+		Rclone:      "rclone",
 		Rsync:       "rsync",
 	}
 	syncer := fastSyncer(cfg, e.store, index.New())
@@ -429,7 +430,7 @@ func TestSyncEndToEnd(t *testing.T) {
 
 	// A second run is add-only: everything is already present. ISOs are still
 	// downloaded to read .disk/info, but nothing is uploaded.
-	swiftBefore, err := os.ReadFile(env.swiftLog)
+	rcloneBefore, err := os.ReadFile(env.rcloneLog)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,15 +441,15 @@ func TestSyncEndToEnd(t *testing.T) {
 	if summary2.Uploaded != 0 || summary2.Existing != summary2.Targets || summary2.Targets == 0 {
 		t.Errorf("second summary = %+v; want all existing", summary2)
 	}
-	swiftAfter, err := os.ReadFile(env.swiftLog)
+	rcloneAfter, err := os.ReadFile(env.rcloneLog)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(swiftAfter) != string(swiftBefore) {
+	if string(rcloneAfter) != string(rcloneBefore) {
 		t.Error("second run uploaded an object")
 	}
 
-	// Dry-run plans without touching HTTP or swift.
+	// Dry-run plans without touching HTTP or rclone.
 	requests := env.requests.Load()
 	summary3, err := env.sync(context.Background(), true)
 	if err != nil {
@@ -460,12 +461,12 @@ func TestSyncEndToEnd(t *testing.T) {
 	if got := env.requests.Load(); got != requests {
 		t.Errorf("dry-run made %d HTTP requests", got-requests)
 	}
-	drySwift, err := os.ReadFile(env.swiftLog)
+	dryRclone, err := os.ReadFile(env.rcloneLog)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(drySwift) != string(swiftBefore) {
-		t.Error("dry-run invoked swift upload")
+	if string(dryRclone) != string(rcloneBefore) {
+		t.Error("dry-run invoked rclone upload")
 	}
 }
 
@@ -581,7 +582,7 @@ func TestSyncReleasesSource(t *testing.T) {
 	}
 
 	// A second run is add-only.
-	before, err := os.ReadFile(env.swiftLog)
+	before, err := os.ReadFile(env.rcloneLog)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -592,7 +593,7 @@ func TestSyncReleasesSource(t *testing.T) {
 	if summary2.Uploaded != 0 || summary2.Existing != summary2.Targets {
 		t.Errorf("second summary = %+v; want all existing", summary2)
 	}
-	after, err := os.ReadFile(env.swiftLog)
+	after, err := os.ReadFile(env.rcloneLog)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -742,17 +743,18 @@ func TestSyncSkipsCompanionsWhenISOFails(t *testing.T) {
 		"ubuntu-24.04.5-desktop-amd64.list":     list,
 	}), at)
 	env.add("ubuntu/releases/24.04/release/SHA256SUMS.gpg", "signed sums", at)
-	env.writeScript("swift", fmt.Sprintf(`#!/bin/sh
+	env.writeScript("rclone", fmt.Sprintf(`#!/bin/sh
 set -e
-container="$2"
-file="$3"
-object="$5"
+remote="$3"
+path="${remote#:s3:}"
+container=$(echo "$path" | cut -d/ -f1)
+object=${path#"$container"/}
 case "$object" in
   *.iso) echo "refusing $object" >&2; exit 1 ;;
 esac
 dst=%q/"$container"/"$object"
 mkdir -p "$(dirname "$dst")"
-cp "$file" "$dst"
+cp "$2" "$dst"
 `, env.store.root))
 
 	var logs bytes.Buffer
@@ -805,17 +807,18 @@ func TestSyncSkipsCompanionsWhenImageFails(t *testing.T) {
 		"ubuntu-core-24-amd64.img.xz":   core,
 		"ubuntu-core-24-amd64.manifest": manifest,
 	}), at)
-	env.writeScript("swift", fmt.Sprintf(`#!/bin/sh
+	env.writeScript("rclone", fmt.Sprintf(`#!/bin/sh
 set -e
-container="$2"
-file="$3"
-object="$5"
+remote="$3"
+path="${remote#:s3:}"
+container=$(echo "$path" | cut -d/ -f1)
+object=${path#"$container"/}
 case "$object" in
   *.img.xz) echo "refusing $object" >&2; exit 1 ;;
 esac
 dst=%q/"$container"/"$object"
 mkdir -p "$(dirname "$dst")"
-cp "$file" "$dst"
+cp "$2" "$dst"
 `, env.store.root))
 
 	var logs bytes.Buffer
@@ -988,7 +991,7 @@ func TestSyncMultipleSerials(t *testing.T) {
 
 // fastSyncer builds a Syncer that fails external commands after a single
 // attempt. Tests deliberately break commands (an unexpected bsdtar input, a
-// refusing swift upload) and must not sleep through the production retry
+// refusing rclone upload) and must not sleep through the production retry
 // backoff; retry behaviour itself is covered separately.
 func fastSyncer(cfg Config, st storage.Storage, idx *index.Index) *Syncer {
 	s := New(cfg, st, idx)
@@ -1071,17 +1074,17 @@ func (r *recordRunner) Run(_ context.Context, _ time.Duration, name string, env 
 }
 
 func TestUploadCommand(t *testing.T) {
-	runner := &recordRunner{output: []byte("swift upload output")}
+	runner := &recordRunner{output: []byte("rclone copyto output")}
 	var logs bytes.Buffer
-	swiftEnv := []string{
-		"OS_AUTH_URL=https://keystone.example.com/v3",
-		"OS_USERNAME=ubimi",
-		"OS_PASSWORD=secret",
-		"OS_PROJECT_NAME=images",
+	rcloneEnv := []string{
+		"RCLONE_S3_PROVIDER=Ceph",
+		"RCLONE_S3_ACCESS_KEY_ID=access",
+		"RCLONE_S3_ENDPOINT=https://radosgw.example.com:443/",
+		"RCLONE_S3_SECRET_ACCESS_KEY=secret",
 	}
 	s := New(Config{
-		SwiftArgs: []string{"--segment-size", "1073741824"},
-		SwiftEnv:  swiftEnv,
+		RcloneArgs: []string{"--s3-upload-cutoff", "1G"},
+		RcloneEnv:  rcloneEnv,
 	}, nil, nil)
 	s.Runner = runner
 	s.Logger = slog.New(slog.NewTextHandler(&logs, nil))
@@ -1089,15 +1092,15 @@ func TestUploadCommand(t *testing.T) {
 	if err := s.upload(context.Background(), target, "/tmp/image.iso"); err != nil {
 		t.Fatalf("upload: %v", err)
 	}
-	want := []string{"upload", "noble", "/tmp/image.iso", "--object-name", target.Object, "--segment-size", "1073741824"}
-	if runner.name != "swift" || !slices.Equal(runner.args, want) {
-		t.Errorf("upload command = %s %v; want swift %v", runner.name, runner.args, want)
+	want := []string{"copyto", "/tmp/image.iso", ":s3:noble/" + target.Object, "--s3-upload-cutoff", "1G"}
+	if runner.name != "rclone" || !slices.Equal(runner.args, want) {
+		t.Errorf("upload command = %s %v; want rclone %v", runner.name, runner.args, want)
 	}
-	if !slices.Equal(runner.env, swiftEnv) {
-		t.Errorf("upload environment = %v; want %v", runner.env, swiftEnv)
+	if !slices.Equal(runner.env, rcloneEnv) {
+		t.Errorf("upload environment = %v; want %v", runner.env, rcloneEnv)
 	}
-	if !strings.Contains(logs.String(), "swift upload output") {
-		t.Errorf("logs = %q; want the swift output", logs.String())
+	if !strings.Contains(logs.String(), "rclone copyto output") {
+		t.Errorf("logs = %q; want the rclone output", logs.String())
 	}
 }
 
@@ -1115,7 +1118,7 @@ func TestUploadLogsOutputOnFailure(t *testing.T) {
 		t.Fatal("upload succeeded, want error")
 	}
 	if !strings.Contains(logs.String(), "failed to upload object") {
-		t.Errorf("logs = %q; want the swift output", logs.String())
+		t.Errorf("logs = %q; want the rclone output", logs.String())
 	}
 }
 
@@ -1148,15 +1151,16 @@ func TestSyncStagesISOsWhileUploading(t *testing.T) {
 	env.add("ubuntu/releases/26.04/release/ubuntu-26.04-live-server-amd64.iso", "server image bytes", at)
 
 	countLog := filepath.Join(env.dir, "staged.log")
-	env.writeScript("swift", fmt.Sprintf(`#!/bin/sh
+	env.writeScript("rclone", fmt.Sprintf(`#!/bin/sh
 set -e
-container="$2"
-file="$3"
-object="$5"
+remote="$3"
+path="${remote#:s3:}"
+container=$(echo "$path" | cut -d/ -f1)
+object=${path#"$container"/}
 find %q -type f | wc -l >> %q
 dst=%q/"$container"/"$object"
 mkdir -p "$(dirname "$dst")"
-cp "$file" "$dst"
+cp "$2" "$dst"
 `, filepath.Join(env.workDir, "downloads"), countLog, env.store.root))
 
 	if err := os.WriteFile(env.listingPath, []byte(env.listing()), 0o644); err != nil {

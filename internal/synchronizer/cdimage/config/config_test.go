@@ -24,6 +24,13 @@ password = "secret"
 project = "images"
 `
 
+const minimalS3 = `
+[s3]
+endpoint = "https://radosgw.example.com"
+access_key_id = "access"
+secret_access_key = "secret"
+`
+
 const minimalSource = `
 [[sources]]
 name = "cdimage"
@@ -32,7 +39,7 @@ rsync_url = "rsync://example.com/cdimage"
 http_url = "https://example.com"
 `
 
-const minimal = minimalStorage + minimalSource
+const minimal = minimalStorage + minimalS3 + minimalSource
 
 func TestLoadDefaults(t *testing.T) {
 	cfg, err := Load(write(t, minimal))
@@ -45,8 +52,11 @@ func TestLoadDefaults(t *testing.T) {
 	if !cfg.VerifyEnabled() {
 		t.Error("VerifyEnabled() = false by default")
 	}
-	if cfg.Bsdtar != "bsdtar" || cfg.Swift != "swift" || cfg.Rsync != "rsync" {
+	if cfg.Bsdtar != "bsdtar" || cfg.Rclone != "rclone" || cfg.Rsync != "rsync" {
 		t.Errorf("command defaults = %+v", cfg)
+	}
+	if cfg.S3.Provider != "Ceph" || cfg.S3.UploadCutoff != "1G" || cfg.S3.ChunkSize != "64M" || cfg.S3.UploadConcurrency != 4 {
+		t.Errorf("S3 multipart defaults = %+v", cfg.S3)
 	}
 }
 
@@ -55,8 +65,8 @@ func TestLoad(t *testing.T) {
 work_dir = "/tmp/x"
 concurrency = 2
 verify = false
-swift_args = ["--segment-size", "1073741824"]
-`+minimalStorage+`
+rclone_args = ["--s3-chunk-size", "128M"]
+`+minimalStorage+minimalS3+`
 [[sources]]
 name = "cdimage"
 layout = "cdimage"
@@ -77,8 +87,8 @@ exclude = ["*/netboot/*"]
 	if cfg.Concurrency != 2 || cfg.VerifyEnabled() {
 		t.Errorf("Config = %+v; want concurrency 2 and verification disabled", cfg)
 	}
-	if len(cfg.SwiftArgs) != 2 {
-		t.Errorf("SwiftArgs = %v", cfg.SwiftArgs)
+	if len(cfg.RcloneArgs) != 2 {
+		t.Errorf("RcloneArgs = %v", cfg.RcloneArgs)
 	}
 	if len(cfg.Sources) != 2 {
 		t.Fatalf("Sources = %+v; want 2", cfg.Sources)
@@ -92,29 +102,37 @@ exclude = ["*/netboot/*"]
 }
 
 func TestLoadValidation(t *testing.T) {
+	base := minimalStorage + minimalS3
+	source := `
+[[sources]]
+name = "x"
+layout = "cdimage"
+rsync_url = "rsync://example.com/x"
+http_url = "https://example.com"
+`
 	cases := map[string]string{
-		"missing sources": minimalStorage,
-		"missing name": minimalStorage + `
+		"missing sources": base,
+		"missing name": base + `
 [[sources]]
 layout = "cdimage"
 rsync_url = "rsync://example.com/cdimage"
 http_url = "https://example.com"
 `,
-		"unsafe name": minimalStorage + `
+		"unsafe name": base + `
 [[sources]]
 name = "a/b"
 layout = "cdimage"
 rsync_url = "rsync://example.com/cdimage"
 http_url = "https://example.com"
 `,
-		"dotdot name": minimalStorage + `
+		"dotdot name": base + `
 [[sources]]
 name = ".."
 layout = "cdimage"
 rsync_url = "rsync://example.com/cdimage"
 http_url = "https://example.com"
 `,
-		"duplicate name": minimalStorage + `
+		"duplicate name": base + `
 [[sources]]
 name = "cdimage"
 layout = "cdimage"
@@ -126,58 +144,69 @@ layout = "releases"
 rsync_url = "rsync://example.com/releases"
 http_url = "https://releases.example.com"
 `,
-		"unknown layout": minimalStorage + `
+		"unknown layout": base + `
 [[sources]]
 name = "x"
 layout = "images"
 rsync_url = "rsync://example.com/x"
 http_url = "https://example.com"
 `,
-		"missing rsync_url": minimalStorage + `
+		"missing rsync_url": base + `
 [[sources]]
 name = "x"
 layout = "cdimage"
 http_url = "https://example.com"
 `,
-		"relative http_url": minimalStorage + `
+		"relative http_url": base + `
 [[sources]]
 name = "x"
 layout = "cdimage"
 rsync_url = "rsync://example.com/x"
 http_url = "example.com"
 `,
-		"relative storage_url": `
+		"missing s3 section": minimalStorage + minimalSource,
+		"missing s3 access key": minimalStorage + `
+[s3]
+endpoint = "https://radosgw.example.com"
+secret_access_key = "secret"
+` + source,
+		"missing s3 secret": minimalStorage + `
+[s3]
+endpoint = "https://radosgw.example.com"
+access_key_id = "access"
+` + source,
+		"relative s3 endpoint": minimalStorage + `
+[s3]
+endpoint = "radosgw.example.com"
+access_key_id = "access"
+secret_access_key = "secret"
+` + source,
+		"negative upload concurrency": minimalStorage + `
+[s3]
+endpoint = "https://radosgw.example.com"
+access_key_id = "access"
+secret_access_key = "secret"
+upload_concurrency = -1
+` + source,
+		"removed storage_url": `
 [storage]
 auth_url = "https://keystone.example.com/v3"
 user = "ubimi"
 password = "secret"
 project = "images"
 storage_url = "radosgw.example.com/swift/v1/AUTH_account"
-[[sources]]
-name = "x"
-layout = "cdimage"
-rsync_url = "rsync://example.com/x"
-http_url = "https://example.com"
-`,
-		"missing auth_url": `
-[[sources]]
-name = "x"
-layout = "cdimage"
-rsync_url = "rsync://example.com/x"
-http_url = "https://example.com"
-`,
+` + minimalS3 + source,
+		"removed swift command": `
+swift = "swift"
+` + base + source,
+		"missing auth_url": minimalS3 + source,
 		"v3 needs project": `
 [storage]
 auth_url = "https://identity.example.com/v3"
 user = "u"
 password = "p"
-[[sources]]
-name = "x"
-layout = "cdimage"
-rsync_url = "rsync://example.com/x"
-http_url = "https://example.com"
-`,
-		"legacy section": minimalStorage + `
+` + minimalS3 + source,
+		"legacy section": base + `
 [cdimage_sync]
 work_dir = "/tmp/x"
 `,
@@ -189,53 +218,51 @@ work_dir = "/tmp/x"
 	}
 }
 
-func TestStorageSwiftEnv(t *testing.T) {
+func TestS3RcloneEnv(t *testing.T) {
 	cases := []struct {
 		name string
-		cfg  StorageConfig
+		cfg  S3Config
 		want []string
 	}{
 		{
-			name: "auth v1 omits empty options",
-			cfg: StorageConfig{
-				AuthURL:  "http://127.0.0.1:8080/auth/v1.0",
-				User:     "test:tester",
-				Password: "testing",
+			name: "required options only",
+			cfg: S3Config{
+				Endpoint:        "https://radosgw.example.com",
+				AccessKeyID:     "access",
+				SecretAccessKey: "secret",
 			},
 			want: []string{
-				"OS_AUTH_URL=http://127.0.0.1:8080/auth/v1.0",
-				"OS_USERNAME=test:tester",
-				"OS_PASSWORD=testing",
+				"RCLONE_S3_ENDPOINT=https://radosgw.example.com",
+				"RCLONE_S3_ACCESS_KEY_ID=access",
+				"RCLONE_S3_SECRET_ACCESS_KEY=secret",
 			},
 		},
 		{
-			name: "auth v3 maps every option",
-			cfg: StorageConfig{
-				AuthURL:       "https://keystone.example.com/v3",
-				User:          "ubimi",
-				Password:      "secret",
-				UserDomain:    "Default",
-				Project:       "images",
-				ProjectDomain: "Default",
-				Region:        "RegionOne",
-				StorageURL:    "https://radosgw.example.com/swift/v1/AUTH_account",
+			name: "maps every option",
+			cfg: S3Config{
+				Provider:          "Ceph",
+				Endpoint:          "https://radosgw.example.com",
+				AccessKeyID:       "access",
+				SecretAccessKey:   "secret",
+				UploadCutoff:      "1G",
+				ChunkSize:         "64M",
+				UploadConcurrency: 4,
 			},
 			want: []string{
-				"OS_AUTH_URL=https://keystone.example.com/v3",
-				"OS_USERNAME=ubimi",
-				"OS_PASSWORD=secret",
-				"OS_USER_DOMAIN_NAME=Default",
-				"OS_PROJECT_NAME=images",
-				"OS_PROJECT_DOMAIN_NAME=Default",
-				"OS_REGION_NAME=RegionOne",
-				"OS_STORAGE_URL=https://radosgw.example.com/swift/v1/AUTH_account",
+				"RCLONE_S3_PROVIDER=Ceph",
+				"RCLONE_S3_ENDPOINT=https://radosgw.example.com",
+				"RCLONE_S3_ACCESS_KEY_ID=access",
+				"RCLONE_S3_SECRET_ACCESS_KEY=secret",
+				"RCLONE_S3_UPLOAD_CUTOFF=1G",
+				"RCLONE_S3_CHUNK_SIZE=64M",
+				"RCLONE_S3_UPLOAD_CONCURRENCY=4",
 			},
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.cfg.SwiftEnv(); !slices.Equal(got, tc.want) {
-				t.Errorf("SwiftEnv() = %v; want %v", got, tc.want)
+			if got := tc.cfg.RcloneEnv(); !slices.Equal(got, tc.want) {
+				t.Errorf("RcloneEnv() = %v; want %v", got, tc.want)
 			}
 		})
 	}

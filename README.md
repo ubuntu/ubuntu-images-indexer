@@ -57,8 +57,9 @@ It inventories every configured upstream tree with `rsync`, resolves file
 symlinks to their real targets, downloads changed or missing files over HTTP,
 translates them into the canonical `{release}/{product}/{artifact}` layout,
 reads ISO serials from `.disk/info` with `bsdtar`, and uploads the canonical
-objects with `swift upload`. ubimi itself stays read-only and continues to serve
-the canonical tree through its layouts.
+objects with `rclone` over the S3 API. Large images are sent as native S3
+multipart uploads, so they no longer need Swift SLO segments. ubimi itself stays
+read-only and continues to serve the canonical tree through its layouts.
 
 The sync is add-only: it never deletes or updates an existing canonical object.
 A second run is therefore idempotent, and a rebuilt image with a new serial
@@ -73,19 +74,20 @@ whole source tree. Historical ISOs without a usable `.disk/info` fall back to
 their modification-time serial.
 
 ```sh
-# Prerequisites: rsync, bsdtar (libarchive-tools) and the swift client.
+# Prerequisites: rsync, bsdtar (libarchive-tools) and rclone.
 go build ./cmd/cdimage-sync
 ./cdimage-sync -config config-synchronizer.toml -dry-run
 ./cdimage-sync -config config-synchronizer.toml
 ```
 
-cdimage-sync has its own configuration file, independent from ubimi's: it
-carries a `[storage]` section whose credentials are passed to the `swift` CLI
-as `OS_*` environment variables. Each upstream tree is a `[[sources]]` table;
-`name` is required and unique, and `layout` selects the source path grammar.
-The former `[cdimage_sync]` section, its reused credentials and the top-level
-`rsync_url`/`http_url` keys are no longer accepted; move each source into its
-own `[[sources]]` table:
+cdimage-sync has its own configuration file, independent from ubimi's. It
+carries a `[storage]` section for the read-only Swift verification index and a
+separate `[s3]` section whose credentials are passed to `rclone` as
+`RCLONE_S3_*` environment variables. Each upstream tree is a `[[sources]]`
+table; `name` is required and unique, and `layout` selects the source path
+grammar. The former `[cdimage_sync]` section, its reused credentials and the
+top-level `rsync_url`/`http_url` keys are no longer accepted; move each source
+into its own `[[sources]]` table:
 
 ```toml
 work_dir    = "/var/tmp/cdimage-sync"
@@ -93,16 +95,26 @@ concurrency = 4
 dry_run     = false
 verify      = true
 bsdtar      = "bsdtar"
-swift       = "swift"
+rclone      = "rclone"
 rsync       = "rsync"
 
+# Swift credentials for the read-only verification index.
 [storage]
 auth_url = "https://keystone.example.com/v3"
 user     = "cdimage-sync"
 password = "secret"
 project  = "images"
-# Optional Swift endpoint for the `swift` CLI; unset to discover it.
-# storage_url = "https://radosgw.example.com/swift/v1/AUTH_account"
+
+# S3 credentials and multipart tuning for rclone uploads.
+[s3]
+provider          = "Ceph"
+endpoint          = "https://radosgw.example.com:443/"
+access_key_id     = "access"
+secret_access_key = "secret"
+# Files above upload_cutoff are uploaded as multipart parts of chunk_size.
+upload_cutoff      = "1G"
+chunk_size         = "64M"
+upload_concurrency = 4
 
 [[sources]]
 name      = "cdimage"
@@ -121,6 +133,19 @@ name      = "old-releases"
 layout    = "old-releases"
 rsync_url = "rsync://cdimage.ubuntu.com/old-releases/releases/"
 http_url  = "https://old-releases.ubuntu.com/releases"
+```
+
+The `[s3]` values map directly onto rclone's on-the-fly S3 backend environment:
+`RCLONE_S3_PROVIDER`, `RCLONE_S3_ACCESS_KEY_ID`, `RCLONE_S3_ENDPOINT` and
+`RCLONE_S3_SECRET_ACCESS_KEY`, plus the optional multipart variables. The same
+environment can be used to check access before a sync:
+
+```sh
+RCLONE_S3_PROVIDER=Ceph \
+RCLONE_S3_ACCESS_KEY_ID=access \
+RCLONE_S3_ENDPOINT=https://radosgw.example.com:443/ \
+RCLONE_S3_SECRET_ACCESS_KEY=secret \
+rclone ls :s3:
 ```
 
 New targets are not defaults: a configuration keeps syncing exactly the sources

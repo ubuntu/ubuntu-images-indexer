@@ -26,7 +26,7 @@ CDIMAGE_SYNC_UNIT = "cdimage-sync.service"
 DEPENDENCIES = {
     "rsync": "rsync",
     "bsdtar": "libarchive-tools",
-    "swift": "python3-swiftclient",
+    "rclone": "rclone",
 }
 
 PROXY_VARIABLES = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
