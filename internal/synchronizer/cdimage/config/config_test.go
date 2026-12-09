@@ -16,14 +16,6 @@ func write(t *testing.T, body string) string {
 	return path
 }
 
-const minimalStorage = `
-[storage]
-auth_url = "https://keystone.example.com/v3"
-user = "ubimi"
-password = "secret"
-project = "images"
-`
-
 const minimalS3 = `
 [s3]
 endpoint = "https://radosgw.example.com"
@@ -39,7 +31,7 @@ rsync_url = "rsync://example.com/cdimage"
 http_url = "https://example.com"
 `
 
-const minimal = minimalStorage + minimalS3 + minimalSource
+const minimal = minimalS3 + minimalSource
 
 func TestLoadDefaults(t *testing.T) {
 	cfg, err := Load(write(t, minimal))
@@ -66,7 +58,7 @@ work_dir = "/tmp/x"
 concurrency = 2
 verify = false
 rclone_args = ["--s3-chunk-size", "128M"]
-`+minimalStorage+minimalS3+`
+`+minimalS3+`
 [[sources]]
 name = "cdimage"
 layout = "cdimage"
@@ -102,7 +94,7 @@ exclude = ["*/netboot/*"]
 }
 
 func TestLoadValidation(t *testing.T) {
-	base := minimalStorage + minimalS3
+	base := minimalS3
 	source := `
 [[sources]]
 name = "x"
@@ -164,48 +156,40 @@ layout = "cdimage"
 rsync_url = "rsync://example.com/x"
 http_url = "example.com"
 `,
-		"missing s3 section": minimalStorage + minimalSource,
-		"missing s3 access key": minimalStorage + `
+		"missing s3 section": minimalSource,
+		"missing s3 access key": `
 [s3]
 endpoint = "https://radosgw.example.com"
 secret_access_key = "secret"
 ` + source,
-		"missing s3 secret": minimalStorage + `
+		"missing s3 secret": `
 [s3]
 endpoint = "https://radosgw.example.com"
 access_key_id = "access"
 ` + source,
-		"relative s3 endpoint": minimalStorage + `
+		"relative s3 endpoint": `
 [s3]
 endpoint = "radosgw.example.com"
 access_key_id = "access"
 secret_access_key = "secret"
 ` + source,
-		"negative upload concurrency": minimalStorage + `
+		"negative upload concurrency": `
 [s3]
 endpoint = "https://radosgw.example.com"
 access_key_id = "access"
 secret_access_key = "secret"
 upload_concurrency = -1
 ` + source,
-		"removed storage_url": `
+		"removed swift section": `
 [storage]
 auth_url = "https://keystone.example.com/v3"
 user = "ubimi"
 password = "secret"
 project = "images"
-storage_url = "radosgw.example.com/swift/v1/AUTH_account"
-` + minimalS3 + source,
+` + base + source,
 		"removed swift command": `
 swift = "swift"
 ` + base + source,
-		"missing auth_url": minimalS3 + source,
-		"v3 needs project": `
-[storage]
-auth_url = "https://identity.example.com/v3"
-user = "u"
-password = "p"
-` + minimalS3 + source,
 		"legacy section": base + `
 [cdimage_sync]
 work_dir = "/tmp/x"

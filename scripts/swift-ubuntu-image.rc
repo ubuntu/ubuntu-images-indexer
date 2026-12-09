@@ -1,7 +1,0 @@
-export OS_AUTH_URL="https://keystone.ps7.canonical.com:5000/v3"
-export OS_PASSWORD="afakepassword"
-export OS_PROJECT_DOMAIN_NAME="Default"
-export OS_PROJECT_NAME="objstor-ubuntu-images_project"
-export OS_STORAGE_URL="https://radosgw.ps7.canonical.com:443/swift/v1/AUTH_7368ffe3cca842c299b3add561b018c9"
-export OS_USERNAME="objstor-ubuntu-images"
-export OS_USER_DOMAIN_NAME="Default"

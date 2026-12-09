@@ -1,5 +1,18 @@
 #!/usr/bin/env bash
+# Seed an S3-compatible store with representative canonical objects.
+#
+# Configure rclone's S3 backend in the environment, for example:
+#   export RCLONE_S3_PROVIDER=Ceph
+#   export RCLONE_S3_ENDPOINT=https://radosgw.example.com:443/
+#   export RCLONE_S3_ACCESS_KEY_ID=...
+#   export RCLONE_S3_SECRET_ACCESS_KEY=...
+#
+# For local development, run `rclone serve s3` first (see README) and use
+# provider "Rclone" with the endpoint it prints.
 set -euo pipefail
+
+# All settings come from RCLONE_S3_*, so do not read a user config file.
+export RCLONE_CONFIG="${RCLONE_CONFIG:-/dev/null}"
 
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
@@ -49,16 +62,19 @@ paths=(
   trusty/14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64_20140412.iso
 )
 
+declare -A seen=()
+
 for basepath in "${paths[@]}"; do
-  container="$(echo "$basepath" | cut -d'/' -f1)"
-  # swift post "$container"
-  # swift post "$container" --read-acl ".r:*"
+  container="${basepath%%/*}"
+  if [[ -z "${seen[$container]:-}" ]]; then
+    rclone mkdir ":s3:${container}"
+    seen[$container]=1
+  fi
   for ext in "" ".manifest" ".list" ".sha256" ".sha256.gpg" ".zsync"; do
-    path="${basepath}${ext}"
+    object="${basepath#*/}${ext}"
     size=$(( (RANDOM % 4 + 1) * 512 ))
-    echo "$path " >"$tmp"
+    echo "${object} " >"$tmp"
     head -c "$size" /dev/urandom >>"$tmp"
-    path="$(echo "$path" | cut -d'/' -f2-)"
-    swift upload "$container" "$tmp" --object-name "$path"
+    rclone copyto "$tmp" ":s3:${container}/${object}"
   done
 done

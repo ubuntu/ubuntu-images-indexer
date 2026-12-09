@@ -1,8 +1,8 @@
 // Package config loads and validates the cdimage-sync configuration file.
 //
 // cdimage-sync is configured independently from ubimi: it reads its own file,
-// with its own [storage] and [s3] credentials and [[sources]] tables, so the
-// two binaries never require each other's configuration.
+// with its own [s3] credentials and [[sources]] tables, so the two binaries
+// never require each other's configuration.
 package config
 
 import (
@@ -20,7 +20,6 @@ import (
 
 // Config is the top-level cdimage-sync configuration.
 type Config struct {
-	Storage     StorageConfig  `toml:"storage"`
 	S3          S3Config       `toml:"s3"`
 	Sources     []SourceConfig `toml:"sources"`
 	WorkDir     string         `toml:"work_dir"`
@@ -63,40 +62,8 @@ func (c Config) VerifyEnabled() bool {
 	return c.Verify == nil || *c.Verify
 }
 
-// StorageConfig describes how the read-only verification index reaches the
-// object store. It is independent from ubimi's storage configuration and
-// carries no listing concerns such as public_url. Uploads use the separate S3
-// API because rclone speaks S3 rather than Swift.
-type StorageConfig struct {
-	// AuthVersion selects the identity (Keystone) API version: 1, 2 or 3.
-	// Zero (the default) lets the client infer it from AuthURL.
-	AuthVersion   int    `toml:"auth_version"`
-	AuthURL       string `toml:"auth_url"`
-	User          string `toml:"user"`
-	Password      string `toml:"password"`
-	UserDomain    string `toml:"user_domain"`
-	Project       string `toml:"project"`
-	ProjectDomain string `toml:"project_domain"`
-	Region        string `toml:"region"`
-}
-
-// Options returns the storage options the verification index is built from.
-func (s StorageConfig) Options() storage.Options {
-	return storage.Options{
-		AuthVersion:   s.AuthVersion,
-		AuthURL:       s.AuthURL,
-		User:          s.User,
-		Password:      s.Password,
-		UserDomain:    s.UserDomain,
-		Project:       s.Project,
-		ProjectDomain: s.ProjectDomain,
-		Region:        s.Region,
-	}
-}
-
-// S3Config carries the credentials and multipart tuning rclone uses to upload
-// objects. RadosGW exposes both APIs, so the read-only index stays on Swift
-// while uploads go through S3.
+// S3Config carries the credentials and multipart tuning rclone uses for both
+// the read-only verification index and uploads.
 type S3Config struct {
 	// Provider selects rclone's S3 provider quirks, e.g. "Ceph" for RadosGW or
 	// "AWS". It defaults to Ceph.
@@ -104,58 +71,44 @@ type S3Config struct {
 	// Endpoint is the S3 API endpoint, for example
 	// https://radosgw.example.com:443/. A trailing slash is accepted.
 	Endpoint string `toml:"endpoint"`
-	// AccessKeyID and SecretAccessKey are the S3 credentials, not the
-	// Keystone/Swift ones.
+	// AccessKeyID and SecretAccessKey are the S3 credentials.
 	AccessKeyID     string `toml:"access_key_id"`
 	SecretAccessKey string `toml:"secret_access_key"`
 	// UploadCutoff is the size above which rclone switches to an S3 multipart
 	// upload; ChunkSize is the size of each part and UploadConcurrency is how
 	// many parts are transferred at once. rclone size suffixes (K, M, G, ...)
-	// are accepted. These replace the Swift SLO segment options.
+	// are accepted.
 	UploadCutoff      string `toml:"upload_cutoff"`
 	ChunkSize         string `toml:"chunk_size"`
 	UploadConcurrency int    `toml:"upload_concurrency"`
 }
 
-// RcloneEnv returns the RCLONE_S3_* environment variables rclone reads for the
-// on-the-fly :s3: backend. Optional values are omitted so rclone can apply its
-// own defaults, and the secret never appears on the command line.
-func (s S3Config) RcloneEnv() []string {
-	var env []string
-	add := func(name, value string) {
-		if value != "" {
-			env = append(env, name+"="+value)
-		}
+// S3Options returns the read-only storage configuration for the index.
+func (s S3Config) S3Options() storage.S3Options {
+	return storage.S3Options{
+		Provider:        s.Provider,
+		Endpoint:        s.Endpoint,
+		AccessKeyID:     s.AccessKeyID,
+		SecretAccessKey: s.SecretAccessKey,
 	}
-	add("RCLONE_S3_PROVIDER", s.Provider)
-	add("RCLONE_S3_ENDPOINT", s.Endpoint)
-	add("RCLONE_S3_ACCESS_KEY_ID", s.AccessKeyID)
-	add("RCLONE_S3_SECRET_ACCESS_KEY", s.SecretAccessKey)
-	add("RCLONE_S3_UPLOAD_CUTOFF", s.UploadCutoff)
-	add("RCLONE_S3_CHUNK_SIZE", s.ChunkSize)
-	if s.UploadConcurrency > 0 {
-		add("RCLONE_S3_UPLOAD_CONCURRENCY", strconv.Itoa(s.UploadConcurrency))
-	}
-	return env
 }
 
-// effectiveAuthVersion returns the identity API version in use: an explicit
-// AuthVersion wins, otherwise it is inferred from AuthURL the same way the
-// swift client does. Zero means it could not be determined.
-func (s StorageConfig) effectiveAuthVersion() int {
-	if s.AuthVersion != 0 {
-		return s.AuthVersion
+// RcloneEnv returns the RCLONE_S3_* environment variables rclone reads for the
+// on-the-fly :s3: backend, including the multipart tuning used by uploads.
+// Optional values are omitted so rclone can apply its own defaults, and the
+// secret never appears on the command line.
+func (s S3Config) RcloneEnv() []string {
+	env := s.S3Options().Env()
+	if s.UploadCutoff != "" {
+		env = append(env, "RCLONE_S3_UPLOAD_CUTOFF="+s.UploadCutoff)
 	}
-	switch {
-	case strings.Contains(s.AuthURL, "v3"):
-		return 3
-	case strings.Contains(s.AuthURL, "v2"):
-		return 2
-	case strings.Contains(s.AuthURL, "v1"):
-		return 1
-	default:
-		return 0
+	if s.ChunkSize != "" {
+		env = append(env, "RCLONE_S3_CHUNK_SIZE="+s.ChunkSize)
 	}
+	if s.UploadConcurrency > 0 {
+		env = append(env, "RCLONE_S3_UPLOAD_CONCURRENCY="+strconv.Itoa(s.UploadConcurrency))
+	}
+	return env
 }
 
 // Load reads, defaults and validates the configuration at path. Unknown keys
@@ -216,21 +169,6 @@ func (c *Config) applyDefaults() {
 }
 
 func (c *Config) validate() error {
-	s := c.Storage
-	switch {
-	case s.AuthURL == "":
-		return fmt.Errorf("storage.auth_url is required")
-	case s.User == "":
-		return fmt.Errorf("storage.user is required")
-	case s.Password == "":
-		return fmt.Errorf("storage.password is required")
-	case s.AuthVersion < 0 || s.AuthVersion > 3:
-		return fmt.Errorf("storage.auth_version %d is invalid, want 1, 2 or 3 (or unset to infer it from auth_url)", s.AuthVersion)
-	}
-	// v2 and v3 authenticate against a project (tenant); v1 does not.
-	if v := s.effectiveAuthVersion(); (v == 2 || v == 3) && s.Project == "" {
-		return fmt.Errorf("storage.project is required for auth version %d", v)
-	}
 	s3 := c.S3
 	switch {
 	case s3.Endpoint == "":

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// sample is a slice of the canonical tree as seeded by scripts/seed-swift.sh:
+// sample is a slice of the canonical tree as seeded by scripts/seed-s3.sh:
 // per-series containers whose objects are named {release}/{product}/{path}.
 var sample = []string{
 	"noble 24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso",

@@ -25,8 +25,8 @@ import (
 	"github.com/ubuntu/ubimi/internal/vfs"
 )
 
-// dirStorage is a read-only Storage over a directory tree, standing in for
-// Swift. Object names are paths relative to the container directory.
+// dirStorage is a read-only Storage over a directory tree, standing in for the
+// object store. Object names are paths relative to the container directory.
 type dirStorage struct {
 	root string
 }

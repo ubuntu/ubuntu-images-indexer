@@ -6,9 +6,9 @@
 # canonical images tree ubimi serves, and uploads them with rclone over the S3
 # API. It never deletes or updates an existing canonical object.
 #
-# This file only configures cdimage-sync: it has its own [storage] and [s3]
-# credentials and is independent from the ubimi indexer's configuration
-# (config.toml).
+# This file only configures cdimage-sync: it has its own [s3] credentials and
+# is independent from the ubimi indexer's configuration (config.toml). Both
+# the read-only verification index and the uploads use rclone.
 
 work_dir    = "/var/tmp/cdimage-sync"
 concurrency = 4
@@ -28,36 +28,19 @@ rsync       = "rsync"
 # Extra arguments appended to every `rclone copyto` command.
 # rclone_args = []
 
-[storage]
-# Identity (Keystone) API version: 1, 2 or 3. Leave unset to infer it from
-# auth_url. Versions 2 and 3 authenticate against a project and require
-# `project`; version 1 authenticates with just user/password.
-# auth_version = 3
-
-# Identity endpoint; the version is usually part of the path, e.g. .../v3,
-# .../v2.0 or .../v1.0.
-auth_url       = "http://127.0.0.1:8080/auth/v1.0"
-user           = "test:tester"
-password       = "testing"
-# user_domain    = "Default"
-# project        = "images"
-# project_domain = "Default"
-# region         = "RegionOne"
-
-# S3 API credentials and multipart settings used by rclone for uploads. They
-# are separate from the Swift credentials above: RadosGW exposes both APIs, and
-# the read-only verification index stays on Swift.
+# S3 API credentials and multipart settings used by rclone for both the
+# read-only verification index and the uploads.
 [s3]
-# rclone's S3 provider quirks. "Ceph" is the RadosGW profile; use "AWS" or
-# "Other" for another S3-compatible store.
-provider = "Ceph"
+# rclone's S3 provider quirks. "Ceph" is the RadosGW profile, "Rclone" is the
+# local `rclone serve s3` server, and "AWS"/"Other" cover other providers.
+provider = "Rclone"
 endpoint = "http://127.0.0.1:8080/"
 access_key_id     = "test:tester"
 secret_access_key = "testing"
 
-# Files above upload_cutoff are uploaded as S3 multipart uploads instead of
-# Swift SLO objects; chunk_size is the size of each part and upload_concurrency
-# is how many parts are in flight at once. Sizes accept K, M, G and T suffixes.
+# Files above upload_cutoff are uploaded as S3 multipart uploads; chunk_size is
+# the size of each part and upload_concurrency is how many parts are in flight
+# at once. Sizes accept K, M, G and T suffixes.
 upload_cutoff      = "1G"
 chunk_size         = "64M"
 upload_concurrency = 4

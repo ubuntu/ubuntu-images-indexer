@@ -8,9 +8,9 @@ platforms:
   amd64:
   arm64:
 
-summary: An image for indexing and serving a Swift-compatible object store.
+summary: An image for indexing and serving a S3-compatible object store.
 description: |
-  ubimi keeps an in-memory index of a Swift-compatible object store (RadosGW)
+  ubimi keeps an in-memory index of a S3-compatible object store (RadosGW)
   and serves autoindex-style HTML listings whose links point directly at the
   object store. An optional rsync daemon listener streams object bytes for
   mirroring.
@@ -46,9 +46,10 @@ parts:
 
   runtime:
     plugin: nil
-    # ubimi talks to Keystone and Swift over HTTPS.
+    # ubimi talks to the S3 API through rclone over HTTPS.
     stage-packages:
       - ca-certificates
+      - rclone
 
   user-setup:
     plugin: nil

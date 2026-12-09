@@ -5,13 +5,13 @@ description: |
   **Ubuntu Images Indexer** is a
   [charm](https://juju.is/charms-architecture) for deploying
   [ubimi](https://github.com/ubuntu/ubuntu-images-indexer/tree/master/cmd/ubimi),
-  which keeps an in-memory index of a Swift-compatible object store and serves
+  which keeps an in-memory index of a S3-compatible object store and serves
   autoindex-style HTML listings whose links point directly at the object store.
   An optional rsync daemon streams object bytes for mirroring.
   It also provides an optional `cdimage-sync` binary, used to mirror existing
-  cdimage infrastructure to the Swift-compatible object store.
+  cdimage infrastructure to the S3-compatible object store.
 summary: |
-  A charm for deploying an index of a Swift-compatible object store.
+  A charm for deploying an index of a S3-compatible object store.
 
 links:
   website:

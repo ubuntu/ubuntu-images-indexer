@@ -1,5 +1,9 @@
 # Plan: `cmd/cdimage-sync`
 
+> Historical design plan. The current implementation uploads and indexes
+> through rclone with S3 credentials instead of the Swift client. See the
+> README for the current design.
+
 ## Goal
 
 Add a new binary, `cmd/cdimage-sync`, that:

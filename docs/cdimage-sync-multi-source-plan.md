@@ -1,5 +1,9 @@
 # Plan: additional `cdimage-sync` sources
 
+> Historical design plan. The current implementation uploads and indexes
+> through rclone with S3 credentials instead of the Swift client. See the
+> README for the current design.
+
 ## Goal
 
 Extend `cmd/cdimage-sync` so it can import two more upstream trees in addition

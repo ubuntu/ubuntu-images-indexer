@@ -48,54 +48,32 @@ func (c RsyncConfig) ModuleNames() []string {
 	return names
 }
 
-// StorageConfig describes how to reach the Swift/RadosGW object store.
+// StorageConfig describes the S3-compatible object store rclone reaches.
 type StorageConfig struct {
-	// AuthVersion selects the identity (Keystone) API version: 1, 2 or 3.
-	// Zero (the default) lets the client infer it from AuthURL.
-	AuthVersion   int    `toml:"auth_version"`
-	AuthURL       string `toml:"auth_url"`
-	User          string `toml:"user"`
-	Password      string `toml:"password"`
-	UserDomain    string `toml:"user_domain"`
-	Project       string `toml:"project"`
-	ProjectDomain string `toml:"project_domain"`
-	Region        string `toml:"region"`
+	// Provider selects rclone's S3 provider quirks, e.g. "Ceph" for RadosGW,
+	// "Rclone" for rclone serve s3, or "AWS". It defaults to Ceph.
+	Provider string `toml:"provider"`
+	// Endpoint is the S3 API endpoint, for example
+	// https://radosgw.example.com:443/. A trailing slash is accepted.
+	Endpoint string `toml:"endpoint"`
+	// AccessKeyID and SecretAccessKey are the S3 credentials.
+	AccessKeyID     string `toml:"access_key_id"`
+	SecretAccessKey string `toml:"secret_access_key"`
 	// PublicURL is the externally reachable base used to build listing links
-	// and redirects. It is required and never taken from the Keystone catalog.
+	// and redirects. It is required and never taken from rclone.
 	PublicURL string `toml:"public_url"`
 }
 
 // Options returns the storage options the configured backend is built from.
 func (s StorageConfig) Options() storage.Options {
 	return storage.Options{
-		AuthVersion:   s.AuthVersion,
-		AuthURL:       s.AuthURL,
-		User:          s.User,
-		Password:      s.Password,
-		UserDomain:    s.UserDomain,
-		Project:       s.Project,
-		ProjectDomain: s.ProjectDomain,
-		Region:        s.Region,
-		PublicURL:     s.PublicURL,
-	}
-}
-
-// effectiveAuthVersion returns the identity API version in use: an explicit
-// AuthVersion wins, otherwise it is inferred from AuthURL the same way the
-// swift client does. Zero means it could not be determined.
-func (s StorageConfig) effectiveAuthVersion() int {
-	if s.AuthVersion != 0 {
-		return s.AuthVersion
-	}
-	switch {
-	case strings.Contains(s.AuthURL, "v3"):
-		return 3
-	case strings.Contains(s.AuthURL, "v2"):
-		return 2
-	case strings.Contains(s.AuthURL, "v1"):
-		return 1
-	default:
-		return 0
+		Env: storage.S3Options{
+			Provider:        s.Provider,
+			Endpoint:        s.Endpoint,
+			AccessKeyID:     s.AccessKeyID,
+			SecretAccessKey: s.SecretAccessKey,
+		}.Env(),
+		PublicURL: s.PublicURL,
 	}
 }
 
@@ -147,26 +125,26 @@ func (c *Config) applyDefaults() {
 	if c.Index.RefreshInterval == 0 {
 		c.Index.RefreshInterval = Duration(5 * time.Minute)
 	}
+	if c.Storage.Provider == "" {
+		c.Storage.Provider = "Ceph"
+	}
 	c.Storage.PublicURL = strings.TrimRight(c.Storage.PublicURL, "/")
 }
 
 func (c *Config) validate() error {
 	s := c.Storage
 	switch {
-	case s.AuthURL == "":
-		return fmt.Errorf("storage.auth_url is required")
-	case s.User == "":
-		return fmt.Errorf("storage.user is required")
-	case s.Password == "":
-		return fmt.Errorf("storage.password is required")
-	case s.AuthVersion < 0 || s.AuthVersion > 3:
-		return fmt.Errorf("storage.auth_version %d is invalid, want 1, 2 or 3 (or unset to infer it from auth_url)", s.AuthVersion)
+	case s.Endpoint == "":
+		return fmt.Errorf("storage.endpoint is required")
+	case s.AccessKeyID == "":
+		return fmt.Errorf("storage.access_key_id is required")
+	case s.SecretAccessKey == "":
+		return fmt.Errorf("storage.secret_access_key is required")
 	case s.PublicURL == "":
 		return fmt.Errorf("storage.public_url is required")
 	}
-	// v2 and v3 authenticate against a project (tenant); v1 does not.
-	if v := s.effectiveAuthVersion(); (v == 2 || v == 3) && s.Project == "" {
-		return fmt.Errorf("storage.project is required for auth version %d", v)
+	if u, err := url.Parse(s.Endpoint); err != nil || !u.IsAbs() {
+		return fmt.Errorf("storage.endpoint %q must be an absolute URL", s.Endpoint)
 	}
 	if u, err := url.Parse(s.PublicURL); err != nil || !u.IsAbs() {
 		return fmt.Errorf("storage.public_url %q must be an absolute URL", s.PublicURL)

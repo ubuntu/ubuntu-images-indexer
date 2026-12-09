@@ -1244,7 +1244,7 @@ func (s *Syncer) upload(ctx context.Context, target Target, local string) error 
 	// The :s3: on-the-fly backend is configured entirely through RcloneEnv.
 	// copyto writes to the exact object name rather than a directory, and
 	// rclone transparently switches to S3 multipart uploads above the
-	// configured cutoff, so large ISOs no longer need Swift SLO segments.
+	// configured cutoff, so large ISOs no longer need separate segment objects.
 	remote := ":s3:" + strings.Trim(target.Container+"/"+strings.TrimLeft(target.Object, "/"), "/")
 	args := []string{"copyto", local, remote}
 	args = append(args, s.Config.RcloneArgs...)

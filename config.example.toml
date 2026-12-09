@@ -1,8 +1,9 @@
 # ubimi configuration.
 #
-# ubimi keeps an in-memory index of a Swift-compatible object store
-# (RadosGW) and serves autoindex-style listings. Links point directly at the
-# object store; ubimi never proxies object bytes.
+# ubimi keeps an in-memory index of an S3-compatible object store (for example
+# RadosGW) and serves autoindex-style listings. Links point directly at the
+# object store; ubimi never proxies object bytes. All storage access uses
+# rclone.
 #
 # This file only configures ubimi. The one-shot cdimage-sync importer reads its
 # own file instead; see config-synchronizer.toml.
@@ -10,23 +11,19 @@
 listen = ":8080"
 
 [storage]
-# Identity (Keystone) API version: 1, 2 or 3. Leave unset to infer it from
-# auth_url. Versions 2 and 3 authenticate against a project and require
-# `project`; version 1 authenticates with just user/password.
-# auth_version = 3
+# rclone's S3 provider quirks. "Ceph" is the RadosGW profile, "Rclone" is the
+# local `rclone serve s3` server, and "AWS"/"Other" cover other providers.
+provider = "Ceph"
 
-# Identity endpoint; the version is usually part of the path, e.g. .../v3,
-# .../v2.0 or .../v1.0.
-auth_url       = "https://keystone.example.com/v3"
-user           = "ubimi"
-password       = "secret"
-user_domain    = "Default"
-project        = "images"
-project_domain = "Default"
-region         = "RegionOne"
+# S3 API endpoint, for example https://radosgw.example.com:443/.
+endpoint = "https://radosgw.example.com:443/"
+
+# S3 access key and secret.
+access_key_id     = "ubimi"
+secret_access_key = "secret"
 
 # Externally reachable base used to build listing links and redirects.
-# This is never taken from the Keystone catalog.
+# This is never taken from rclone.
 public_url = "https://images.example.com"
 
 [index]
@@ -48,7 +45,7 @@ modules = ["cdimage", "releases", "old-releases", "images"]
 # named layout (cdimage, releases, old-releases or images), which translates the legacy tree
 # onto the canonical images tree and redirects object requests to the object
 # store. Hosts not listed fall back to the images layout, whose first path
-# segment selects the container (mirroring the Swift URL layout).
+# segment selects the container (mirroring the object-store path layout).
 [layouts]
 "cdimage.ubuntu.com"      = "cdimage"
 "releases.ubuntu.com"     = "releases"

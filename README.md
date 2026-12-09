@@ -1,8 +1,9 @@
 # ubimi - Ubuntu Image Indexer
 
-This is a simple `go` program that keeps and serves an in-memory index of a
-RadosGW provided swift storage. This is essentially a replacement for Apache's
-autoindex feature, against a more modern Object Storage.
+This is a simple `go` program that keeps and serves an in-memory index of an
+S3-compatible object store (for example RadosGW). This is essentially a
+replacement for Apache's autoindex feature, against a more modern Object
+Storage. All storage access goes through `rclone`.
 
 ## Architecture
 
@@ -24,21 +25,34 @@ frontend filtering /images/              default frontend
                +>-serves bytes (rsync)->+               (rsync://:873)
 ```
 
-ubimi indexes RadosGW over the Swift API; HTTP clients are then redirected
-straight to RadosGW, while rsync clients (on a separate listener) are served
-the object bytes through ubimi.
+ubimi indexes RadosGW over the S3 API using rclone; HTTP clients are then
+redirected straight to RadosGW, while rsync clients (on a separate listener) are
+served the object bytes through ubimi.
 
-The architecture of ubimi keeps the swift calls abstracted behind a generic
-"storage" interface, allowing easy swapping of the Object Storage backend. The
-HTTP and rsync listeners both render the canonical images tree through a
-`vfs.Layout`, which projects the legacy `cdimage.ubuntu.com`,
-`releases.ubuntu.com` and `old-releases.ubuntu.com` trees out of it, so the same
-semantic model serves both the old and the current layouts.
+The architecture of ubimi keeps the object-store calls abstracted behind a
+generic "storage" interface, implemented with rclone, so ubimi and cdimage-sync
+share one storage tool. The HTTP and rsync listeners both render the canonical
+images tree through a `vfs.Layout`, which projects the legacy
+`cdimage.ubuntu.com`, `releases.ubuntu.com` and `old-releases.ubuntu.com` trees
+out of it, so the same semantic model serves both the old and the current
+layouts.
 
 ## Local development
 
-For local development, the [`saio`](https://hub.docker.com/r/openstackswift/saio)
-Docker images can provide a dead simple throw-away `swift` interface.
+Instead of running a separate object-store service, use rclone's built-in S3
+server as a throw-away local store:
+
+```sh
+mkdir -p /var/tmp/ubimi-s3
+rclone serve s3 --addr 127.0.0.1:8080 \
+  --auth-key test:tester,testing \
+  /var/tmp/ubimi-s3
+```
+
+Point the configuration at it with `provider = "Rclone"`, endpoint
+`http://127.0.0.1:8080/`, access key `test:tester` and secret `testing`.
+`config.toml` and `config-synchronizer.toml` are already set up this way.
+Populate the store with [`scripts/seed-s3.sh`](scripts/seed-s3.sh).
 
 ## Building and running
 
@@ -48,7 +62,8 @@ go build ./cmd/ubimi
 ```
 
 Building requires a C toolchain (cgo), because the rsync support pulls in the
-`gokrazy/rsync` dependency chain (see below).
+`gokrazy/rsync` dependency chain (see below). Running requires `rclone` in
+`PATH`.
 
 ## Importing cdimage and release trees
 
@@ -58,7 +73,7 @@ symlinks to their real targets, downloads changed or missing files over HTTP,
 translates them into the canonical `{release}/{product}/{artifact}` layout,
 reads ISO serials from `.disk/info` with `bsdtar`, and uploads the canonical
 objects with `rclone` over the S3 API. Large images are sent as native S3
-multipart uploads, so they no longer need Swift SLO segments. ubimi itself stays
+multipart uploads instead of separate segment objects. ubimi itself stays
 read-only and continues to serve the canonical tree through its layouts.
 
 The sync is add-only: it never deletes or updates an existing canonical object.
@@ -80,14 +95,14 @@ go build ./cmd/cdimage-sync
 ./cdimage-sync -config config-synchronizer.toml
 ```
 
-cdimage-sync has its own configuration file, independent from ubimi's. It
-carries a `[storage]` section for the read-only Swift verification index and a
-separate `[s3]` section whose credentials are passed to `rclone` as
-`RCLONE_S3_*` environment variables. Each upstream tree is a `[[sources]]`
-table; `name` is required and unique, and `layout` selects the source path
-grammar. The former `[cdimage_sync]` section, its reused credentials and the
-top-level `rsync_url`/`http_url` keys are no longer accepted; move each source
-into its own `[[sources]]` table:
+cdimage-sync has its own configuration file, independent from ubimi's. Its
+`[s3]` section drives rclone for both the read-only verification index and the
+uploads, through `RCLONE_S3_*` environment variables. Each upstream tree is a
+`[[sources]]` table; `name` is required and unique, and `layout` selects the
+source path grammar. The former `[cdimage_sync]` section, its reused
+credentials, the removed Swift `[storage]` section and the top-level
+`rsync_url`/`http_url` keys are no longer accepted; move each source into its
+own `[[sources]]` table:
 
 ```toml
 work_dir    = "/var/tmp/cdimage-sync"
@@ -98,14 +113,7 @@ bsdtar      = "bsdtar"
 rclone      = "rclone"
 rsync       = "rsync"
 
-# Swift credentials for the read-only verification index.
-[storage]
-auth_url = "https://keystone.example.com/v3"
-user     = "cdimage-sync"
-password = "secret"
-project  = "images"
-
-# S3 credentials and multipart tuning for rclone uploads.
+# S3 credentials and multipart tuning for rclone.
 [s3]
 provider          = "Ceph"
 endpoint          = "https://radosgw.example.com:443/"
@@ -247,18 +255,16 @@ See [`config.example.toml`](config.example.toml) for a full ubimi example and
 [`config-synchronizer.toml`](config-synchronizer.toml) for the separate
 cdimage-sync configuration. The two binaries never share a configuration file.
 Unknown keys are rejected at load time, so a stale or misspelled section fails
-fast rather than being ignored. ubimi authenticates against Keystone (identity
-API v1, v2 or v3 — inferred from `auth_url`, or pinned with `auth_version`),
-discovers the `object-store` (Swift) endpoint from the service catalog,
-enumerates every container in the account, and crawls them into an in-memory
-index. Listing links and redirects are built from the
-required `storage.public_url` so that clients always reach the object store
+fast rather than being ignored. ubimi talks to the S3 API through rclone using
+the credentials in `[storage]`, enumerates every bucket in the account, and
+crawls them into an in-memory index. Listing links and redirects are built from
+the required `storage.public_url` so that clients always reach the object store
 directly; ubimi never proxies object bytes.
 
 Requests are served through one of the `vfs` tree layouts, selected per request
 hostname by the `[layouts]` table. The `images` layout is the canonical tree
 whose first path segment selects the container and whose remainder is the object
-prefix, mirroring the Swift URL layout (`{public_url}/{container}/{object}`).
+prefix, mirroring the object-store path layout (`{public_url}/{container}/{object}`).
 The `cdimage` and `releases` layouts present the legacy `cdimage.ubuntu.com` and
 `releases.ubuntu.com` trees, projected from the canonical objects. Hosts not
 listed fall back to the `images` layout:

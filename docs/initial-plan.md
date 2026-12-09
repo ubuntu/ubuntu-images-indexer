@@ -1,5 +1,9 @@
 # Plan: `github.com/ubuntu/ubimi`
 
+> Historical design plan. The implementation no longer uses Swift or Keystone:
+> all object-store access now goes through rclone with S3 credentials. See the
+> README for the current design.
+
 **Goal:** an in-memory index of a RadosGW/Swift object store, served as
 autoindex-style HTML listings with links pointing directly at the store, plus a
 host+URI redirect farm for legacy URL migration. Keystone v3 auth. Periodic full

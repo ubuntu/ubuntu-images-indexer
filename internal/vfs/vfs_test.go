@@ -200,7 +200,7 @@ func TestReadDoesNotReturnDataWithEOF(t *testing.T) {
 }
 
 // eofStorage is like fakeStorage but its readers return the final bytes
-// together with io.EOF, matching the Swift client.
+// together with io.EOF, as streaming object readers can.
 type eofStorage struct{ fakeStorage }
 
 func (e eofStorage) Open(_ context.Context, container, object string, offset int64) (io.ReadCloser, error) {

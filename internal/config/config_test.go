@@ -19,10 +19,9 @@ func write(t *testing.T, body string) string {
 
 const minimal = `
 [storage]
-auth_url = "https://keystone.example.com/v3"
-user = "ubimi"
-password = "secret"
-project = "images"
+endpoint = "https://radosgw.example.com:443/"
+access_key_id = "access"
+secret_access_key = "secret"
 public_url = "https://images.example.com/"
 `
 
@@ -36,6 +35,9 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if got := time.Duration(cfg.Index.RefreshInterval); got != 5*time.Minute {
 		t.Errorf("RefreshInterval = %v, want 5m", got)
+	}
+	if cfg.Storage.Provider != "Ceph" {
+		t.Errorf("Provider = %q, want Ceph", cfg.Storage.Provider)
 	}
 	if cfg.Storage.PublicURL != "https://images.example.com" {
 		t.Errorf("PublicURL = %q, want trailing slash trimmed", cfg.Storage.PublicURL)
@@ -76,29 +78,51 @@ func TestLoadLayouts(t *testing.T) {
 
 func TestLoadValidation(t *testing.T) {
 	cases := map[string]string{
+		"missing endpoint": `
+[storage]
+access_key_id = "access"
+secret_access_key = "secret"
+public_url = "https://images.example.com"
+`,
+		"relative endpoint": `
+[storage]
+endpoint = "radosgw.example.com"
+access_key_id = "access"
+secret_access_key = "secret"
+public_url = "https://images.example.com"
+`,
+		"missing access key": `
+[storage]
+endpoint = "https://radosgw.example.com"
+secret_access_key = "secret"
+public_url = "https://images.example.com"
+`,
+		"missing secret": `
+[storage]
+endpoint = "https://radosgw.example.com"
+access_key_id = "access"
+public_url = "https://images.example.com"
+`,
 		"missing public_url": `
 [storage]
-auth_url = "https://k/v3"
-user = "u"
-password = "p"
-project = "pr"
+endpoint = "https://radosgw.example.com"
+access_key_id = "access"
+secret_access_key = "secret"
 `,
 		"relative public_url": `
 [storage]
-auth_url = "https://k/v3"
-user = "u"
-password = "p"
-project = "pr"
+endpoint = "https://radosgw.example.com"
+access_key_id = "access"
+secret_access_key = "secret"
 public_url = "images.example.com"
 `,
-		"relative storage_url": `
+		"removed keystone key": `
 [storage]
-auth_url = "https://k/v3"
-user = "u"
-password = "p"
-project = "pr"
+auth_url = "https://keystone.example.com/v3"
+endpoint = "https://radosgw.example.com"
+access_key_id = "access"
+secret_access_key = "secret"
 public_url = "https://images.example.com"
-storage_url = "radosgw.example.com/swift/v1/AUTH_account"
 `,
 		"unknown layout": minimal + `
 [layouts]
@@ -107,62 +131,6 @@ storage_url = "radosgw.example.com/swift/v1/AUTH_account"
 	}
 	for name, body := range cases {
 		if _, err := Load(write(t, body)); err == nil {
-			t.Errorf("%s: Load succeeded, want error", name)
-		}
-	}
-}
-
-func TestLoadAuthVersions(t *testing.T) {
-	cases := map[string]struct {
-		body  string
-		valid bool
-	}{
-		"v1 needs no project": {`
-[storage]
-auth_url = "https://identity.example.com/v1.0"
-user = "u"
-password = "p"
-public_url = "https://images.example.com"
-`, true},
-		"v2 needs project": {`
-[storage]
-auth_url = "https://identity.example.com/v2.0"
-user = "u"
-password = "p"
-public_url = "https://images.example.com"
-`, false},
-		"explicit v1 needs no project": {`
-[storage]
-auth_version = 1
-auth_url = "https://identity.example.com/"
-user = "u"
-password = "p"
-public_url = "https://images.example.com"
-`, true},
-		"explicit v3 needs project": {`
-[storage]
-auth_version = 3
-auth_url = "https://identity.example.com/"
-user = "u"
-password = "p"
-public_url = "https://images.example.com"
-`, false},
-		"invalid auth_version": {`
-[storage]
-auth_version = 4
-auth_url = "https://identity.example.com/v3"
-user = "u"
-password = "p"
-project = "pr"
-public_url = "https://images.example.com"
-`, false},
-	}
-	for name, tc := range cases {
-		_, err := Load(write(t, tc.body))
-		if tc.valid && err != nil {
-			t.Errorf("%s: Load: %v", name, err)
-		}
-		if !tc.valid && err == nil {
 			t.Errorf("%s: Load succeeded, want error", name)
 		}
 	}

@@ -1,6 +1,7 @@
-// Command ubimi keeps an in-memory index of a Swift-compatible object store
-// and serves it as autoindex-style listings, redirecting object requests to the
-// store through the layout selected for each request hostname.
+// Command ubimi keeps an in-memory index of an S3-compatible object store and
+// serves it as autoindex-style listings, redirecting object requests to the
+// store through the layout selected for each request hostname. All storage
+// access goes through rclone.
 package main
 
 import (

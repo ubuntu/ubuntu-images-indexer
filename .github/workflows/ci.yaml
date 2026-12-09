@@ -63,7 +63,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes gcc libc6-dev
+          sudo apt-get install --yes gcc libc6-dev rclone
       - name: Run unit tests
         run: make unit
 

@@ -74,7 +74,7 @@ func (o *objectFile) Read(p []byte) (int, error) {
 	n, err := o.rc.Read(p)
 	o.offset += int64(n)
 	if err == io.EOF {
-		// The Swift reader may return the final bytes together with io.EOF.
+		// A streaming reader may return the final bytes together with io.EOF.
 		// rsync's sender drops n when it sees io.EOF, so return the data with
 		// a nil error and report EOF on the next call instead.
 		o.eof = true

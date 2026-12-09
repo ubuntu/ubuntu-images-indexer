@@ -58,6 +58,7 @@ func run() int {
 		slog.Error("select sources", "err", err)
 		return 2
 	}
+	rcloneEnv := cfg.S3.RcloneEnv()
 	syncCfg := cdimage.Config{
 		Sources:     sources,
 		WorkDir:     cfg.WorkDir,
@@ -70,7 +71,7 @@ func run() int {
 		Include:     cfg.Include,
 		Exclude:     cfg.Exclude,
 		RcloneArgs:  cfg.RcloneArgs,
-		RcloneEnv:   cfg.S3.RcloneEnv(),
+		RcloneEnv:   rcloneEnv,
 		Limit:       *limit,
 		Filter:      *filter,
 	}
@@ -84,7 +85,10 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	st := storage.New(cfg.Storage.Options())
+	st := storage.New(storage.Options{
+		Rclone: cfg.Rclone,
+		Env:    rcloneEnv,
+	})
 	idx := index.New()
 	syncer := cdimage.New(syncCfg, st, idx)
 
