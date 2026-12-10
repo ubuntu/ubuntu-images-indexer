@@ -99,7 +99,7 @@ func TestList(t *testing.T) {
 	if !got[0].LastModified.Equal(time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)) {
 		t.Errorf("LastModified = %v", got[0].LastModified)
 	}
-	if want := []string{"lsjson", ":s3:images", "--recursive", "--files-only"}; !slices.Equal(runner.args, want) {
+	if want := []string{"lsjson", ":s3:images", "--recursive", "--files-only", "--no-mimetype", "--use-server-modtime"}; !slices.Equal(runner.args, want) {
 		t.Errorf("args = %v; want %v", runner.args, want)
 	}
 }

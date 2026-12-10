@@ -13,7 +13,6 @@ import (
 type Object struct {
 	Name         string
 	Size         int64
-	ContentType  string
 	LastModified time.Time
 }
 
