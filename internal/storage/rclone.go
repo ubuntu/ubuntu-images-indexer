@@ -251,8 +251,18 @@ func (s *Rclone) Containers(ctx context.Context) ([]string, error) {
 
 // List implements Storage. It decodes one recursive JSON listing per
 // container.
+//
+// The S3 backend only carries the object size and server modification time in
+// its ListObjects response; the MIME type and any rclone-specific mtime live in
+// object metadata and need a HEAD request per object. Asking lsjson for either
+// of them therefore turns one listing into one HEAD per object, which is far
+// slower than Swift's container listing. The index does not use the MIME type,
+// and the previous Swift backend reported the server modification time, so
+// skip both extra lookups: --no-mimetype avoids the HEAD and
+// --use-server-modtime keeps the listing's LastModified instead of fetching
+// metadata.
 func (s *Rclone) List(ctx context.Context, container string, fn func(Object) error) error {
-	out, err := s.output(ctx, listTimeout, "lsjson", s.remotePath(container), "--recursive", "--files-only")
+	out, err := s.output(ctx, listTimeout, "lsjson", s.remotePath(container), "--recursive", "--files-only", "--no-mimetype", "--use-server-modtime")
 	if err != nil {
 		return fmt.Errorf("list %s: %w", container, err)
 	}
@@ -530,7 +540,6 @@ func toObject(name string, entry lsjsonEntry) Object {
 	return Object{
 		Name:         name,
 		Size:         entry.Size,
-		ContentType:  entry.MimeType,
 		LastModified: entry.ModTime,
 	}
 }
