@@ -54,6 +54,7 @@ type ExecRunner struct{}
 
 // Output implements CommandRunner.
 func (ExecRunner) Output(ctx context.Context, name string, env []string, args ...string) ([]byte, error) {
+	slog.Info("running rclone", "command", name+" "+strings.Join(args, " "))
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = append(os.Environ(), env...)
 	var stderr bytes.Buffer
@@ -77,6 +78,7 @@ func (ExecRunner) Output(ctx context.Context, name string, env []string, args ..
 
 // Open implements CommandRunner.
 func (ExecRunner) Open(ctx context.Context, name string, env []string, args ...string) (io.ReadCloser, error) {
+	slog.Info("running rclone", "command", name+" "+strings.Join(args, " "))
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = append(os.Environ(), env...)
 	stdout, err := cmd.StdoutPipe()

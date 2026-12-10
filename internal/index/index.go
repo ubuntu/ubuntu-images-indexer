@@ -33,14 +33,30 @@ func New() *Index {
 // contents; the combined errors are returned but do not disturb the rest of
 // the index.
 func (i *Index) Refresh(ctx context.Context, st storage.Storage) error {
-	containers, err := st.Containers(ctx)
+	start := time.Now()
+	version, containers, objects := i.Status()
+	slog.Info("index refresh started",
+		"version", version,
+		"containers", containers,
+		"objects", objects,
+	)
+
+	names, err := st.Containers(ctx)
 	if err != nil {
-		return fmt.Errorf("list containers: %w", err)
+		err = fmt.Errorf("list containers: %w", err)
+		slog.Info("index refresh complete",
+			"version", version,
+			"containers", containers,
+			"objects", objects,
+			"duration", time.Since(start),
+			"err", err,
+		)
+		return err
 	}
 
-	next := make(map[string][]storage.Object, len(containers))
+	next := make(map[string][]storage.Object, len(names))
 	var errs []error
-	for _, c := range containers {
+	for _, c := range names {
 		var objs []storage.Object
 		err := st.List(ctx, c, func(o storage.Object) error {
 			objs = append(objs, o)
@@ -55,7 +71,7 @@ func (i *Index) Refresh(ctx context.Context, st storage.Storage) error {
 	}
 
 	i.mu.Lock()
-	for _, c := range containers {
+	for _, c := range names {
 		if _, ok := next[c]; !ok {
 			next[c] = i.snap[c]
 		}
@@ -63,7 +79,32 @@ func (i *Index) Refresh(ctx context.Context, st storage.Storage) error {
 	i.snap = next
 	i.version++
 	i.mu.Unlock()
-	return errors.Join(errs...)
+
+	err = errors.Join(errs...)
+	version, containers, objects = i.Status()
+	attrs := []any{
+		"version", version,
+		"containers", containers,
+		"objects", objects,
+		"duration", time.Since(start),
+	}
+	if err != nil {
+		attrs = append(attrs, "err", err)
+	}
+	slog.Info("index refresh complete", attrs...)
+	return err
+}
+
+// Status returns the snapshot version, the number of containers and the total
+// number of objects currently held by the index.
+func (i *Index) Status() (version uint64, containers, objects int) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+
+	for _, objs := range i.snap {
+		objects += len(objs)
+	}
+	return i.version, len(i.snap), objects
 }
 
 // Run refreshes the index every interval until ctx is cancelled.
