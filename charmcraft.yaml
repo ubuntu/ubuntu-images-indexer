@@ -4,7 +4,7 @@ name: ubuntu-images-indexer
 description: |
   **Ubuntu Images Indexer** is a
   [charm](https://juju.is/charms-architecture) for deploying
-  [ubimi](https://github.com/ubuntu/ubuntu-images-indexer/tree/master/cmd/ubimi),
+  [ubimi](https://github.com/ubuntu/ubuntu-images-indexer/tree/main/cmd/ubimi),
   which keeps an in-memory index of a S3-compatible object store and serves
   autoindex-style HTML listings whose links point directly at the object store.
   An optional rsync daemon streams object bytes for mirroring.
