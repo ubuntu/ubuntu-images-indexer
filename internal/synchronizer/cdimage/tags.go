@@ -13,14 +13,16 @@ import (
 )
 
 // Tag values attached to every image's metadata companion. An image always
-// carries one authorship tag (canonical or community) and one support tag
-// (supported, concept or end-of-life).
+// carries one authorship tag (canonical or community) and one status tag
+// (supported, concept, end-of-life, beta or snapshot).
 const (
 	tagCanonical = "canonical"
 	tagCommunity = "community"
 	tagSupported = "supported"
 	tagConcept   = "concept"
 	tagEndOfLife = "end-of-life"
+	tagBeta      = "beta"
+	tagSnapshot  = "snapshot"
 )
 
 // canonicalProducts lists the products built and published by Canonical. Any
@@ -139,6 +141,10 @@ func imageTags(artifact images.Artifact, series images.Series, eol eolDates, now
 
 	support := tagSupported
 	switch {
+	case strings.Contains(artifact.Version, "beta"):
+		support = tagBeta
+	case strings.Contains(artifact.Version, "snapshot"):
+		support = tagSnapshot
 	case eol.isPastEOL(series, now):
 		support = tagEndOfLife
 	case artifact.Project == "ubuntu" && conceptArchitectures[baseArchitecture(artifact.Architecture)]:

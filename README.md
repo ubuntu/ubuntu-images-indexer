@@ -182,9 +182,11 @@ Every image artifact is mirrored with a generated
 file records the image name, project, optional subproject, build date (the
 source's last-modified time), series, full architecture, version and tags. The
 tags say whether the image is `canonical` or `community`, and whether it is
-`supported`, a `concept` or `end-of-life` (based on the series' end-of-life
-date in `/usr/share/distro-info/ubuntu.csv`). Like every other canonical object
-it is added once and never updated or deleted.
+`supported`, a `concept`, `end-of-life`, `beta` or `snapshot` (end-of-life is
+based on the series' date in `/usr/share/distro-info/ubuntu.csv`, and a version
+containing `beta` or `snapshot` is tagged accordingly instead of `supported`).
+Like every other canonical object it is added once and never updated or
+deleted.
 
 Useful flags:
 

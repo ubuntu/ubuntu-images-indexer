@@ -150,6 +150,36 @@ func TestImageTags(t *testing.T) {
 			[]string{tagCanonical, tagEndOfLife},
 		},
 		{
+			"beta version is tagged beta instead of supported",
+			images.Artifact{Project: "ubuntu", Architecture: "amd64", Version: "24.04-beta"},
+			images.Series{Major: 24, Minor: 4},
+			[]string{tagCanonical, tagBeta},
+		},
+		{
+			"beta version is tagged beta instead of concept",
+			images.Artifact{Project: "ubuntu", Architecture: "arm64", Version: "26.04-beta"},
+			images.Series{Major: 26, Minor: 4},
+			[]string{tagCanonical, tagBeta},
+		},
+		{
+			"beta version of an end-of-life series stays beta",
+			images.Artifact{Project: "ubuntu", Architecture: "amd64", Version: "10.10-beta"},
+			images.Series{Major: 10, Minor: 10},
+			[]string{tagCanonical, tagBeta},
+		},
+		{
+			"snapshot version is tagged snapshot instead of supported",
+			images.Artifact{Project: "ubuntu", Architecture: "amd64", Version: "26.04-snapshot"},
+			images.Series{Major: 26, Minor: 4},
+			[]string{tagCanonical, tagSnapshot},
+		},
+		{
+			"community beta is tagged beta instead of supported",
+			images.Artifact{Project: "kubuntu", Architecture: "amd64", Version: "24.04-beta"},
+			images.Series{Major: 24, Minor: 4},
+			[]string{tagCommunity, tagBeta},
+		},
+		{
 			"xubuntu minimal riscv64 is canonical",
 			images.Artifact{Project: "xubuntu", Subproject: "minimal", Architecture: "riscv64"},
 			images.Series{Major: 24, Minor: 4},
