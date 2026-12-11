@@ -44,8 +44,8 @@ func TestIsEndOfLife(t *testing.T) {
 			}
 			content := map[string]string{"noble/" + image: "image"}
 			if tc.metadata != "" {
-				objects["noble"] = append(objects["noble"], storage.Object{Name: image + metadataSuffix})
-				content["noble/"+image+metadataSuffix] = tc.metadata
+				objects["noble"] = append(objects["noble"], storage.Object{Name: image + index.MetadataSuffix})
+				content["noble/"+image+index.MetadataSuffix] = tc.metadata
 			}
 			st := fakeStorage{objects: objects, content: content}
 			idx := index.New()
@@ -61,9 +61,9 @@ func TestIsEndOfLife(t *testing.T) {
 	}
 }
 
-// TestIsEndOfLifeCachesPerSnapshot checks that a metadata companion appearing
-// in a later index snapshot is picked up instead of the previous answer.
-func TestIsEndOfLifeCachesPerSnapshot(t *testing.T) {
+// TestIsEndOfLifeReadsNewMetadata checks that a metadata companion appearing
+// in a later index snapshot is read when the image is first discovered with it.
+func TestIsEndOfLifeReadsNewMetadata(t *testing.T) {
 	const image = "24.04.6/ubuntu/ubuntu_desktop_24.04.6_amd64_20240418.iso"
 
 	st := fakeStorage{
@@ -80,8 +80,8 @@ func TestIsEndOfLifeCachesPerSnapshot(t *testing.T) {
 		t.Fatal("image without metadata reported end of life")
 	}
 
-	st.objects["noble"] = append(st.objects["noble"], storage.Object{Name: image + metadataSuffix})
-	st.content["noble/"+image+metadataSuffix] = `{"tags": ["end-of-life"]}`
+	st.objects["noble"] = append(st.objects["noble"], storage.Object{Name: image + index.MetadataSuffix})
+	st.content["noble/"+image+index.MetadataSuffix] = `{"tags": ["end-of-life"]}`
 	if err := idx.Refresh(context.Background(), st); err != nil {
 		t.Fatal(err)
 	}

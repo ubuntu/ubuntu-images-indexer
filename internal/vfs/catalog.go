@@ -27,8 +27,6 @@ type Catalog struct {
 	version uint64
 	loaded  bool
 	catalog *images.Catalog
-
-	meta metadataCache
 }
 
 // NewCatalog returns the semantic model of the tree held by idx.
