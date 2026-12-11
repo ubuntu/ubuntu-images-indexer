@@ -14,7 +14,7 @@
   td.size, td.modified { white-space: nowrap; color: #555; width: 1%; }
   form { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin-bottom: 1rem; justify-content: center }
   form label { display: flex; flex-direction: column; gap: .25rem; }
-  form input { padding: .25rem .4rem; }
+  form input, form select { padding: .25rem .4rem; }
   a { text-decoration: none; }
   a:hover { text-decoration: underline; }
 </style>
@@ -23,9 +23,18 @@
 <nav><a href="/">Ubuntu Images</a></nav>
 <form action="/search" method="get">
   <label>Search <input type="search" name="q" value="{{.Query}}" placeholder="name, product, release&#8230;"></label>
-  <label>Series <input type="search" name="series" value="{{.Series}}" placeholder="24.04 or noble"></label>
-  <label>Project <input type="search" name="project" value="{{.Project}}" placeholder="ubuntu, kubuntu&#8230;"></label>
-  <label>Architecture <input type="search" name="arch" value="{{.Arch}}" placeholder="amd64, arm64&#8230;"></label>
+  <label>Series <select name="series">
+    <option value="">Any</option>
+{{range .Options.Series}}    <option value="{{.}}"{{if eq . $.Series}} selected{{end}}>{{.}}</option>
+{{end}}  </select></label>
+  <label>Project <select name="project">
+    <option value="">Any</option>
+{{range .Options.Projects}}    <option value="{{.}}"{{if eq . $.Project}} selected{{end}}>{{.}}</option>
+{{end}}  </select></label>
+  <label>Architecture <select name="arch">
+    <option value="">Any</option>
+{{range .Options.Architectures}}    <option value="{{.}}"{{if eq . $.Arch}} selected{{end}}>{{.}}</option>
+{{end}}  </select></label>
   <button type="submit">Search</button>
 </form>
 {{template "content" .}}

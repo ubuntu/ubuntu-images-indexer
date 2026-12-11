@@ -76,6 +76,41 @@ func TestSearchFilters(t *testing.T) {
 	}
 }
 
+func TestSearchDropdownsListIndexValues(t *testing.T) {
+	body := search(t, searchTestServer(t), "/search?series=noble&project=kubuntu&arch=amd64")
+
+	for _, want := range []string{
+		`<select name="series">`,
+		`<option value="noble" selected>noble</option>`,
+		`<option value="resolute">resolute</option>`,
+		`<option value="kubuntu" selected>kubuntu</option>`,
+		`<option value="ubuntu">ubuntu</option>`,
+		`<option value="amd64" selected>amd64</option>`,
+		`<option value="arm64">arm64</option>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("search dropdowns missing %q: %s", want, body)
+		}
+	}
+}
+
+func TestListingDropdownsListIndexValues(t *testing.T) {
+	body := search(t, searchTestServer(t), "/noble/")
+
+	for _, want := range []string{
+		`<option value="noble">noble</option>`,
+		`<option value="resolute">resolute</option>`,
+		`<option value="kubuntu">kubuntu</option>`,
+		`<option value="ubuntu">ubuntu</option>`,
+		`<option value="amd64">amd64</option>`,
+		`<option value="arm64">arm64</option>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("listing dropdowns missing %q: %s", want, body)
+		}
+	}
+}
+
 func TestSearchOnLegacyHost(t *testing.T) {
 	st := fakeStorage{objects: map[string][]storage.Object{
 		"noble": {

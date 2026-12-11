@@ -16,6 +16,7 @@ type searchPageData struct {
 	Series  string
 	Project string
 	Arch    string
+	Options vfs.Facets
 	Results []searchEntry
 }
 
@@ -40,6 +41,7 @@ func (s *Server) renderSearch(w http.ResponseWriter, r *http.Request, view *vfs.
 		Series:  query.Get("series"),
 		Project: query.Get("project"),
 		Arch:    query.Get("arch"),
+		Options: view.Facets(),
 	}
 
 	for _, file := range view.Files() {
