@@ -67,6 +67,7 @@ type pageData struct {
 	Series  string
 	Project string
 	Arch    string
+	Options vfs.Facets
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -127,7 +128,7 @@ func (s *Server) view(host string) *vfs.View {
 }
 
 func (s *Server) renderListing(w http.ResponseWriter, view *vfs.View, entries []fs.DirEntry, clean string) error {
-	data := pageData{Path: "/", Query: "", Series: "", Project: "", Arch: ""}
+	data := pageData{Path: "/", Options: view.Facets()}
 	if clean != "" {
 		data.Path = "/" + clean + "/"
 		data.Parent = "/" + parentOf(clean)

@@ -7,6 +7,25 @@ import (
 	"github.com/ubuntu/ubimi/internal/storage"
 )
 
+// Facets are the values the index exposes for the search filters: the series
+// (one container per series), the artifact projects and the architectures.
+// Each list is sorted and free of duplicates.
+type Facets struct {
+	Series        []string
+	Projects      []string
+	Architectures []string
+}
+
+// sortedSet returns the keys of set in lexicographic order.
+func sortedSet(set map[string]struct{}) []string {
+	out := make([]string, 0, len(set))
+	for key := range set {
+		out = append(out, key)
+	}
+	slices.Sort(out)
+	return out
+}
+
 // File is an object exposed by a View's layout: the virtual path clients use
 // to reach it and the canonical object it resolves to. Parsed is the semantic
 // model of the canonical object, or the zero value when its name does not
@@ -56,4 +75,14 @@ func (v *View) Files() []File {
 		})
 	}
 	return files
+}
+
+// Facets returns the distinct filter values exposed by v, sorted. It reads the
+// same canonical objects as Files, but reports the series, project and
+// architecture each one carries rather than the objects themselves.
+func (v *View) Facets() Facets {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.ensureLocked()
+	return v.facets
 }

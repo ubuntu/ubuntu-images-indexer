@@ -334,6 +334,7 @@ type View struct {
 	objects map[string]canonicalObject // virtual path -> object
 	links   map[string]string          // virtual path -> symlink target
 	names   []string
+	facets  Facets // distinct filter values carried by the objects
 
 	// The latest namespace is an overlay: it presents each product's newest
 	// release (and its codename-based aliases) under {container}/latest
@@ -587,15 +588,25 @@ func (v *View) ensureLocked() {
 		return
 	}
 	objects := make(map[string]canonicalObject)
+	series := make(map[string]struct{})
+	projects := make(map[string]struct{})
+	architectures := make(map[string]struct{})
 	for _, container := range v.idx.Containers() {
 		if legacyContainers[container] {
 			continue
 		}
 		for _, obj := range v.idx.Objects(container) {
+			series[container] = struct{}{}
 			cobj := canonicalObject{container: container, object: obj}
 			if o, ok := images.Parse(container, obj.Name); ok {
 				cobj.release = o.Release
 				cobj.serial, _ = o.Serial()
+				if o.Project != "" {
+					projects[o.Project] = struct{}{}
+				}
+				if o.Architecture != "" {
+					architectures[o.Architecture] = struct{}{}
+				}
 			}
 			for _, name := range v.layout.virtual(container, obj.Name) {
 				if name == "" || !fs.ValidPath(name) {
@@ -647,6 +658,11 @@ func (v *View) ensureLocked() {
 	v.latestObjects = latestObjects
 	v.latestLinks = latestLinks
 	v.latestNames = latestNames
+	v.facets = Facets{
+		Series:        sortedSet(series),
+		Projects:      sortedSet(projects),
+		Architectures: sortedSet(architectures),
+	}
 	v.version = version
 	v.loaded = true
 }
