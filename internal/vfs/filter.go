@@ -4,6 +4,7 @@ import (
 	"io"
 	"io/fs"
 	"strings"
+	"sync"
 
 	"github.com/ubuntu/ubimi/internal/index"
 )
@@ -44,6 +45,11 @@ type filteredFS struct {
 	filter      EOLFilter
 	resolve     func(name string) (container, object string, ok bool)
 	isEndOfLife func(container, object string) bool
+	version     func() uint64
+
+	mu           sync.Mutex
+	cacheVersion uint64
+	visibleDirs  map[string]bool
 }
 
 // FilterEOL returns a filesystem exposing v's tree filtered by filter.
@@ -53,6 +59,7 @@ func (v *View) FilterEOL(filter EOLFilter) fs.FS {
 		filter:      filter,
 		resolve:     v.Resolve,
 		isEndOfLife: v.IsEndOfLife,
+		version:     v.idx.Version,
 	}
 }
 
@@ -64,6 +71,7 @@ func (f *FS) FilterEOL(filter EOLFilter) fs.FS {
 		filter:      filter,
 		resolve:     f.Resolve,
 		isEndOfLife: f.IsEndOfLife,
+		version:     f.cat.idx.Version,
 	}
 }
 
@@ -83,7 +91,7 @@ func (f *FS) IsEndOfLife(container, object string) bool {
 	return f.cat.IsEndOfLife(f.ctx, f.st, container, object)
 }
 
-// visible reports whether name passes the filter.
+// visible reports whether the file or object at name passes the filter.
 func (f *filteredFS) visible(name string) bool {
 	if f.filter == EOLAll {
 		return true
@@ -101,6 +109,80 @@ func (f *filteredFS) visible(name string) bool {
 		return eol
 	}
 	return !eol
+}
+
+// pathVisible reports whether name is exposed at all, hiding directories that
+// have no visible entries left after filtering.
+func (f *filteredFS) pathVisible(name string) bool {
+	if name == "." {
+		return true
+	}
+	if !f.visible(name) {
+		return false
+	}
+	info, err := fs.Stat(f.FS, name)
+	if err != nil || !info.IsDir() {
+		// Let the underlying filesystem report a missing path itself.
+		return true
+	}
+	return f.hasVisible(name)
+}
+
+// entryVisible reports whether a directory entry is exposed.
+func (f *filteredFS) entryVisible(path string, entry fs.DirEntry) bool {
+	if entry.IsDir() {
+		return f.hasVisible(path)
+	}
+	if entry.Type()&fs.ModeSymlink != 0 {
+		// A symlink may name a directory (such as the canonical "latest"
+		// folder), whose filtered contents decide whether it stays visible.
+		return f.pathVisible(path)
+	}
+	return f.visible(path)
+}
+
+// hasVisible reports whether the directory at name has at least one entry left
+// after filtering. A directory that was empty to begin with is kept: only
+// folders made empty by the filter are hidden.
+func (f *filteredFS) hasVisible(name string) bool {
+	if f.filter == EOLAll {
+		return true
+	}
+	version := f.version()
+
+	f.mu.Lock()
+	if f.cacheVersion != version || f.visibleDirs == nil {
+		f.cacheVersion = version
+		f.visibleDirs = make(map[string]bool)
+	}
+	if visible, ok := f.visibleDirs[name]; ok {
+		f.mu.Unlock()
+		return visible
+	}
+	f.mu.Unlock()
+
+	entries, err := fs.ReadDir(f.FS, name)
+	visible := true
+	if err == nil {
+		visible = len(entries) == 0
+		for _, entry := range entries {
+			path := entry.Name()
+			if name != "." {
+				path = name + "/" + path
+			}
+			if f.entryVisible(path, entry) {
+				visible = true
+				break
+			}
+		}
+	}
+
+	f.mu.Lock()
+	if f.cacheVersion == version {
+		f.visibleDirs[name] = visible
+	}
+	f.mu.Unlock()
+	return visible
 }
 
 // imageObject returns the image object a file belongs to, following companion
@@ -151,7 +233,7 @@ func imageObjectNameIsImage(name string) bool {
 
 // Open implements fs.FS.
 func (f *filteredFS) Open(name string) (fs.File, error) {
-	if !f.visible(name) {
+	if !f.pathVisible(name) {
 		return nil, notExist(name)
 	}
 	file, err := f.FS.Open(name)
@@ -180,38 +262,41 @@ func (f *filteredFS) ReadDir(name string) ([]fs.DirEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	if f.filter == EOLAll {
+		return entries, nil
+	}
 	out := make([]fs.DirEntry, 0, len(entries))
 	for _, entry := range entries {
 		path := entry.Name()
 		if name != "." {
 			path = name + "/" + path
 		}
-		if f.visible(path) {
+		if f.entryVisible(path, entry) {
 			out = append(out, entry)
 		}
 	}
 	return out, nil
 }
 
-// Stat implements fs.StatFS, hiding filtered files.
+// Stat implements fs.StatFS, hiding filtered files and empty folders.
 func (f *filteredFS) Stat(name string) (fs.FileInfo, error) {
-	if !f.visible(name) {
+	if !f.pathVisible(name) {
 		return nil, notExist(name)
 	}
 	return fs.Stat(f.FS, name)
 }
 
-// Lstat implements fs.ReadLinkFS, hiding filtered files.
+// Lstat implements fs.ReadLinkFS, hiding filtered files and empty folders.
 func (f *filteredFS) Lstat(name string) (fs.FileInfo, error) {
-	if !f.visible(name) {
+	if !f.pathVisible(name) {
 		return nil, notExist(name)
 	}
 	return fs.Lstat(f.FS, name)
 }
 
-// ReadLink implements fs.ReadLinkFS, hiding filtered files.
+// ReadLink implements fs.ReadLinkFS, hiding filtered files and empty folders.
 func (f *filteredFS) ReadLink(name string) (string, error) {
-	if !f.visible(name) {
+	if !f.pathVisible(name) {
 		return "", notExist(name)
 	}
 	return fs.ReadLink(f.FS, name)

@@ -125,8 +125,10 @@ func endOfLifeTestServer(t *testing.T) *Server {
 			"noble": {
 				{Name: eol, Size: 2048},
 				{Name: eol + ".metadata.json", Size: 64},
+				{Name: eol + ".sha256", Size: 64},
 				{Name: supported, Size: 2048},
 				{Name: supported + ".metadata.json", Size: 64},
+				{Name: supported + ".sha256", Size: 64},
 				{Name: noMeta, Size: 2048},
 			},
 		},
@@ -171,16 +173,48 @@ func TestListingHidesEndOfLifeByDefault(t *testing.T) {
 	const eol = "ubuntu_desktop_24.04.6_amd64_20240418.iso"
 
 	body := search(t, s, dir)
-	if strings.Contains(body, `>`+eol+`<`) {
-		t.Errorf("listing displayed an end-of-life image by default: %s", body)
+	for _, hidden := range []string{
+		`>` + eol + `<`,
+		eol + ".metadata.json",
+		eol + ".sha256",
+	} {
+		if strings.Contains(body, hidden) {
+			t.Errorf("listing displayed end-of-life companion %q by default: %s", hidden, body)
+		}
 	}
 	if !strings.Contains(body, `type="checkbox" name="show-eol"`) {
 		t.Errorf("listing missing the end-of-life checkbox: %s", body)
 	}
 
+	// The folder that only carried the end-of-life image is hidden from its
+	// parents, including through the nested release directory.
+	if body := search(t, s, "/noble/24.04.6/"); strings.Contains(body, `>ubuntu/</a>`) {
+		t.Errorf("release listing still shows the empty product folder: %s", body)
+	}
+	if body := search(t, s, "/noble/"); strings.Contains(body, `>24.04.6/</a>`) {
+		t.Errorf("series listing still shows the empty release folder: %s", body)
+	}
+	// A supported image keeps its folder and companions visible.
+	body = search(t, s, "/noble/24.04.5/ubuntu/")
+	for _, want := range []string{
+		"ubuntu_desktop_24.04.5_amd64_20240418.iso",
+		"ubuntu_desktop_24.04.5_amd64_20240418.iso.metadata.json",
+		"ubuntu_desktop_24.04.5_amd64_20240418.iso.sha256",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("supported folder missing %q: %s", want, body)
+		}
+	}
+
 	body = search(t, s, dir+"?show-eol=1")
-	if !strings.Contains(body, `>`+eol+`<`) {
-		t.Errorf("listing with show-eol missing the end-of-life image: %s", body)
+	for _, want := range []string{
+		eol,
+		eol + ".metadata.json",
+		eol + ".sha256",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("listing with show-eol missing %q: %s", want, body)
+		}
 	}
 }
 
