@@ -180,8 +180,11 @@ separately so routine runs stay small:
 Every image artifact is mirrored with a generated
 `<image_full_name_with_extension>.metadata.json` companion next to it. The
 file records the image name, project, optional subproject, build date (the
-source's last-modified time), series, full architecture and version. Like every
-other canonical object it is added once and never updated or deleted.
+source's last-modified time), series, full architecture, version and tags. The
+tags say whether the image is `canonical` or `community`, and whether it is
+`supported`, a `concept` or `end-of-life` (based on the series' end-of-life
+date in `/usr/share/distro-info/ubuntu.csv`). Like every other canonical object
+it is added once and never updated or deleted.
 
 Useful flags:
 

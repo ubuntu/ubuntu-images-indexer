@@ -141,6 +141,7 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
+	useTestEOLDatabase(t)
 	dir := t.TempDir()
 	env := &testEnv{
 		t:           t,
