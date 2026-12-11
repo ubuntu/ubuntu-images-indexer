@@ -138,16 +138,22 @@ func TestImageTags(t *testing.T) {
 			[]string{tagCommunity, tagSupported},
 		},
 		{
-			"community flavour past eol is end-of-life",
+			"community flavour past eol keeps supported and adds end-of-life",
 			images.Artifact{Project: "kubuntu", Architecture: "amd64"},
 			images.Series{Major: 10, Minor: 10},
-			[]string{tagCommunity, tagEndOfLife},
+			[]string{tagCommunity, tagSupported, tagEndOfLife},
 		},
 		{
-			"canonical concept past eol is end-of-life",
+			"canonical concept past eol keeps concept and adds end-of-life",
 			images.Artifact{Project: "ubuntu", Architecture: "arm64"},
 			images.Series{Major: 10, Minor: 10},
-			[]string{tagCanonical, tagEndOfLife},
+			[]string{tagCanonical, tagConcept, tagEndOfLife},
+		},
+		{
+			"canonical supported image past eol keeps supported",
+			images.Artifact{Project: "ubuntu", Architecture: "amd64"},
+			images.Series{Major: 10, Minor: 10},
+			[]string{tagCanonical, tagSupported, tagEndOfLife},
 		},
 		{
 			"beta version is tagged beta instead of supported",
@@ -162,16 +168,22 @@ func TestImageTags(t *testing.T) {
 			[]string{tagCanonical, tagBeta},
 		},
 		{
-			"beta version of an end-of-life series stays beta",
+			"beta version of an end-of-life series stays beta and is end-of-life",
 			images.Artifact{Project: "ubuntu", Architecture: "amd64", Version: "10.10-beta"},
 			images.Series{Major: 10, Minor: 10},
-			[]string{tagCanonical, tagBeta},
+			[]string{tagCanonical, tagBeta, tagEndOfLife},
 		},
 		{
 			"snapshot version is tagged snapshot instead of supported",
 			images.Artifact{Project: "ubuntu", Architecture: "amd64", Version: "26.04-snapshot"},
 			images.Series{Major: 26, Minor: 4},
 			[]string{tagCanonical, tagSnapshot},
+		},
+		{
+			"snapshot version of an end-of-life series is also end-of-life",
+			images.Artifact{Project: "ubuntu", Architecture: "amd64", Version: "10.10-snapshot"},
+			images.Series{Major: 10, Minor: 10},
+			[]string{tagCanonical, tagSnapshot, tagEndOfLife},
 		},
 		{
 			"community beta is tagged beta instead of supported",
