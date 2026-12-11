@@ -55,6 +55,20 @@ func ParseLayout(name string) (Layout, bool) {
 // The images layout instead keeps the canonical tree, prefixed with the
 // object's per-series container so that the containers stay visible.
 func (l Layout) virtual(container, name string) []string {
+	paths := l.virtualObject(container, name)
+	// Upstream publishes some companions with the image extension replaced,
+	// such as ubuntu.manifest next to ubuntu.iso. Their canonical names keep
+	// the full image name, so expose the replacement spelling as an alias.
+	if l != LayoutImages {
+		if alias, ok := companionReplacementName(name); ok {
+			paths = append(paths, l.virtualObject(container, alias)...)
+		}
+	}
+	return paths
+}
+
+// virtualObject is virtual without the replacement-companion aliases.
+func (l Layout) virtualObject(container, name string) []string {
 	if name == "" || name == "." || !fs.ValidPath(name) {
 		return nil
 	}
@@ -167,6 +181,43 @@ func (l Layout) virtual(container, name string) []string {
 		}
 	}
 	return nil
+}
+
+// replacementCompanionExtensions lists companion suffixes upstream publishes
+// in place of the image extension, such as ubuntu.manifest next to ubuntu.iso.
+var replacementCompanionExtensions = []string{
+	".manifest", ".list", ".metalink", ".jigdo", ".template", ".model-assertion",
+}
+
+// replacementPrimaryExtensions lists the image extensions a replacement
+// companion can follow in a canonical name. It mirrors the artifact grammar
+// used by the synchronizer.
+var replacementPrimaryExtensions = []string{
+	".squashfs", ".img.gz", ".img.xz", ".tar.gz", ".tar.xz", ".qcow2", ".vhdx",
+	".iso", ".img", ".wsl", ".tar", ".vhd", ".ova", ".raw", ".zip",
+}
+
+// companionReplacementName rewrites a canonical companion name that attaches a
+// replacement companion suffix to the image's full name, such as
+// ubuntu_..._serial.iso.manifest, to the legacy canonical spelling
+// ubuntu_..._serial.manifest that names the same object upstream.
+func companionReplacementName(name string) (string, bool) {
+	obj, ok := images.Parse("", name)
+	if !ok {
+		return "", false
+	}
+	ext := obj.Extension
+	for _, companion := range replacementCompanionExtensions {
+		if ext == companion || !strings.HasSuffix(ext, companion) {
+			continue
+		}
+		primary := strings.TrimSuffix(ext, companion)
+		if !slices.Contains(replacementPrimaryExtensions, primary) {
+			continue
+		}
+		return strings.TrimSuffix(name, ext) + companion, true
+	}
+	return "", false
 }
 
 // Virtual returns the paths layout l exposes for the canonical object name in

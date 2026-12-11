@@ -378,8 +378,8 @@ func TestSyncEndToEnd(t *testing.T) {
 	// Expected canonical objects exist in the fake store.
 	wantObjects := []struct{ container, object, content string }{
 		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso", desktop},
-		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.manifest", manifest},
-		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.list", listing},
+		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.manifest", manifest},
+		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.list", listing},
 		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.sha256", sumsFor(map[string]string{
 			"ubuntu-24.04.5-desktop-amd64.iso":             desktop,
 			"ubuntu-24.04.5-desktop-amd64.manifest":        manifest,
@@ -459,8 +459,8 @@ func TestSyncEndToEnd(t *testing.T) {
 	view := vfs.NewCatalog(idx).View(context.Background(), env.store, vfs.LayoutCDImage)
 	checks := []struct{ source, container, object string }{
 		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso"},
-		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.manifest", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.manifest"},
-		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.list", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.list"},
+		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.manifest", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.manifest"},
+		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.list", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.list"},
 		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz", "noble", "24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem_20260423.tar.gz"},
 		{"ubuntu/releases/26.04/release/ubuntu-26.04-live-server-amd64.iso", "resolute", "26.04/ubuntu-server/ubuntu-server_live_26.04_amd64_20260418.iso"},
 		{"ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz", "noble", "24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.img.xz"},
@@ -824,8 +824,8 @@ cp "$2" "$dst"
 	}
 	for _, object := range []string{
 		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.metadata.json",
-		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.manifest",
-		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.list",
+		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.manifest",
+		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.list",
 		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.sha256",
 		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.sha256.gpg",
 	} {
@@ -889,7 +889,7 @@ cp "$2" "$dst"
 	}
 	for _, object := range []string{
 		"24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.img.xz.metadata.json",
-		"24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.manifest",
+		"24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.img.xz.manifest",
 		"24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.img.xz.sha256",
 	} {
 		path := filepath.Join(env.store.root, "noble", filepath.FromSlash(object))
