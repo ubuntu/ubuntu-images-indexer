@@ -3,12 +3,84 @@ package cdimage
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/ubuntu/ubimi/internal/images"
 )
+
+// metadataSuffix names the generated companion of every image artifact. It is
+// appended to the image's full canonical object name.
+const metadataSuffix = ".metadata.json"
+
+// imageMetadata is the schema of an image's .metadata.json companion.
+type imageMetadata struct {
+	Name         string  `json:"name"`
+	Project      string  `json:"project"`
+	Subproject   *string `json:"subproject"`
+	BuildDate    string  `json:"build_date"`
+	Series       string  `json:"series"`
+	Architecture string  `json:"architecture"`
+	Version      string  `json:"version"`
+}
+
+// metadataTarget returns the generated companion target for an image artifact.
+func metadataTarget(image Target) Target {
+	return Target{
+		Container:  image.Container,
+		Object:     image.Object + metadataSuffix,
+		Source:     image.Source,
+		SourceName: image.SourceName,
+		Layout:     image.Layout,
+		Kind:       KindMetadata,
+		Serial:     image.Serial,
+		Product:    image.Product,
+		Release:    image.Release,
+	}
+}
+
+// metadataImageObject returns the canonical image object a metadata companion
+// describes.
+func metadataImageObject(object string) (string, bool) {
+	image, ok := strings.CutSuffix(object, metadataSuffix)
+	if !ok || image == "" {
+		return "", false
+	}
+	return image, true
+}
+
+// renderImageMetadata builds the JSON content of an image's metadata companion.
+// buildTime is the image's last modification time from the source listing.
+func renderImageMetadata(image Target, buildTime time.Time) ([]byte, error) {
+	artifact, ok := images.ParseArtifact(image.Object)
+	if !ok {
+		return nil, fmt.Errorf("%s: cannot parse image artifact name", image.Object)
+	}
+	series, ok := seriesOf(image.Release)
+	if !ok {
+		return nil, fmt.Errorf("%s: release %q has no series", image.Object, image.Release)
+	}
+	meta := imageMetadata{
+		Name:         baseName(image.Object),
+		Project:      artifact.Project,
+		BuildDate:    buildTime.UTC().Format(time.RFC3339),
+		Series:       series.String(),
+		Architecture: artifact.Architecture,
+		Version:      artifact.Version,
+	}
+	if artifact.Subproject != "" {
+		subproject := artifact.Subproject
+		meta.Subproject = &subproject
+	}
+	data, err := json.MarshalIndent(meta, "", "    ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}
 
 // diskInfoSerialRE matches the build serial in an ISO's .disk/info line, for
 // example "(20260423.1)". The rest of the line has varied between releases and

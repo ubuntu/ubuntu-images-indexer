@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -400,6 +401,54 @@ func TestSyncEndToEnd(t *testing.T) {
 		}
 	}
 
+	// Every image has a generated metadata companion next to it.
+	metadataCases := []struct {
+		container string
+		object    string
+		subproc   *string
+		series    string
+		arch      string
+		version   string
+	}{
+		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso", stringPtr("desktop"), "24.04", "amd64", "24.04.5"},
+		{"resolute", "26.04/ubuntu-server/ubuntu-server_live_26.04_amd64_20260418.iso", stringPtr("live"), "26.04", "amd64", "26.04"},
+		{"noble", "24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.img.xz", nil, "24.04", "amd64", "24"},
+	}
+	for _, tc := range metadataCases {
+		path := filepath.Join(env.store.root, tc.container, filepath.FromSlash(tc.object+".metadata.json"))
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Errorf("missing metadata for %s: %v", tc.object, err)
+			continue
+		}
+		var got struct {
+			Name         string  `json:"name"`
+			Project      string  `json:"project"`
+			Subproject   *string `json:"subproject"`
+			BuildDate    string  `json:"build_date"`
+			Series       string  `json:"series"`
+			Architecture string  `json:"architecture"`
+			Version      string  `json:"version"`
+		}
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Errorf("%s metadata is not valid JSON: %v", tc.object, err)
+			continue
+		}
+		if got.Name != baseName(tc.object) || got.Series != tc.series || got.Architecture != tc.arch || got.Version != tc.version {
+			t.Errorf("%s metadata = %+v", tc.object, got)
+		}
+		if tc.subproc == nil {
+			if got.Subproject != nil {
+				t.Errorf("%s subproject = %q; want null", tc.object, *got.Subproject)
+			}
+		} else if got.Subproject == nil || *got.Subproject != *tc.subproc {
+			t.Errorf("%s subproject = %v; want %q", tc.object, got.Subproject, *tc.subproc)
+		}
+		if got.BuildDate != at.Format(time.RFC3339) && got.BuildDate != coreAt.Format(time.RFC3339) {
+			t.Errorf("%s build_date = %q; want the image mtime", tc.object, got.BuildDate)
+		}
+	}
+
 	// The vfs resolves every mirrored source path, including the synthetic
 	// folder checksum, core's dated alias and the server released projection.
 	idx := index.New()
@@ -632,17 +681,18 @@ func TestSyncMultiSourceDeduplicates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sync: %v\n%+v", err, summary)
 	}
-	if summary.Uploaded != 2 || summary.Failed != 0 {
-		t.Errorf("summary = %+v; want the ISO and its manifest uploaded once", summary)
+	if summary.Uploaded != 3 || summary.Failed != 0 {
+		t.Errorf("summary = %+v; want the ISO, its metadata and its manifest uploaded once", summary)
 	}
-	// One ISO and one manifest were fetched, both from the first source.
+	// One ISO and one manifest were fetched, both from the first source. The
+	// metadata companion is generated locally.
 	if got := env.requests.Load(); got != 2 {
 		t.Errorf("HTTP requests = %d; want 2 (one ISO and one manifest)", got)
 	}
 	if len(summary.Sources) != 2 {
 		t.Fatalf("summary.Sources = %+v", summary.Sources)
 	}
-	if summary.Sources[0].Uploaded != 2 || summary.Sources[1].Uploaded != 0 {
+	if summary.Sources[0].Uploaded != 3 || summary.Sources[1].Uploaded != 0 {
 		t.Errorf("per-source uploads = %+v; want the first source to win", summary.Sources)
 	}
 	if summary.Sources[1].Targets != 0 {
@@ -651,6 +701,7 @@ func TestSyncMultiSourceDeduplicates(t *testing.T) {
 
 	objects := []string{
 		"14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64_20260423.iso",
+		"14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64_20260423.iso.metadata.json",
 		"14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64_20260423.iso.manifest",
 	}
 	for _, object := range objects {
@@ -767,10 +818,11 @@ cp "$2" "$dst"
 	if err == nil {
 		t.Fatal("sync succeeded; want the ISO upload failure reported")
 	}
-	if summary.Failed == 0 || summary.Skipped != 4 {
-		t.Errorf("summary = %+v; want the ISO failed and its companions and checksums skipped", summary)
+	if summary.Failed == 0 || summary.Skipped != 5 {
+		t.Errorf("summary = %+v; want the ISO failed and its metadata, companions and checksums skipped", summary)
 	}
 	for _, object := range []string{
+		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.metadata.json",
 		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.manifest",
 		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.list",
 		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.sha256",
@@ -831,10 +883,11 @@ cp "$2" "$dst"
 	if err == nil {
 		t.Fatal("sync succeeded; want the image upload failure reported")
 	}
-	if summary.Failed == 0 || summary.Skipped != 2 {
-		t.Errorf("summary = %+v; want the image failed and its companion and checksum skipped", summary)
+	if summary.Failed == 0 || summary.Skipped != 3 {
+		t.Errorf("summary = %+v; want the image failed and its metadata, companion and checksum skipped", summary)
 	}
 	for _, object := range []string{
+		"24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.img.xz.metadata.json",
 		"24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.manifest",
 		"24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.img.xz.sha256",
 	} {
@@ -1157,7 +1210,9 @@ remote="$3"
 path="${remote#:s3:}"
 container=$(echo "$path" | cut -d/ -f1)
 object=${path#"$container"/}
-find %q -type f | wc -l >> %q
+case "$object" in
+  *.iso) find %q -type f | wc -l >> %q ;;
+esac
 dst=%q/"$container"/"$object"
 mkdir -p "$(dirname "$dst")"
 cp "$2" "$dst"
@@ -1174,8 +1229,8 @@ cp "$2" "$dst"
 	if err != nil {
 		t.Fatalf("sync: %v\n%+v", err, summary)
 	}
-	if summary.Uploaded != 2 || summary.Failed != 0 {
-		t.Fatalf("summary = %+v; want two uploads", summary)
+	if summary.Uploaded != 4 || summary.Failed != 0 {
+		t.Fatalf("summary = %+v; want two images and two metadata uploads", summary)
 	}
 
 	data, err := os.ReadFile(countLog)
@@ -1192,6 +1247,8 @@ cp "$2" "$dst"
 		}
 	}
 }
+
+func stringPtr(s string) *string { return &s }
 
 func sumsFor(files map[string]string) string {
 	names := make([]string, 0, len(files))
