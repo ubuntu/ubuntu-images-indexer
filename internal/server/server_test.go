@@ -18,6 +18,7 @@ import (
 
 type fakeStorage struct {
 	objects map[string][]storage.Object
+	content map[string]string
 }
 
 func (f fakeStorage) Containers(_ context.Context) ([]string, error) {
@@ -50,8 +51,18 @@ func (f fakeStorage) URL(container, object string) string {
 	return "https://store/" + container + "/" + object
 }
 
-func (f fakeStorage) Open(context.Context, string, string, int64) (io.ReadCloser, error) {
-	return nil, errors.New("not implemented")
+func (f fakeStorage) Open(_ context.Context, container, object string, offset int64) (io.ReadCloser, error) {
+	c, ok := f.content[container+"/"+object]
+	if !ok {
+		return nil, errors.New("no such object")
+	}
+	if offset > 0 {
+		if offset > int64(len(c)) {
+			offset = int64(len(c))
+		}
+		c = c[offset:]
+	}
+	return io.NopCloser(strings.NewReader(c)), nil
 }
 
 func newServer(t *testing.T, st storage.Storage, layouts map[string]vfs.Layout) *Server {

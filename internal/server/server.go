@@ -67,6 +67,10 @@ type pageData struct {
 	Series  string
 	Project string
 	Arch    string
+	// ShowEOL and Action drive the end-of-life toggle. Action is the page the
+	// toggle submits back to, so toggling it stays in the current view.
+	ShowEOL bool
+	Action  string
 	Options vfs.Facets
 }
 
@@ -108,7 +112,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, s.st.URL(res.Container, res.Object.Name), http.StatusFound)
 		return
 	}
-	if err := s.renderListing(w, view, res.Entries, clean); err != nil {
+	if err := s.renderListing(w, r, view, res.Entries, clean); err != nil {
 		http.Error(w, "render error", http.StatusInternalServerError)
 	}
 }
@@ -127,8 +131,21 @@ func (s *Server) view(host string) *vfs.View {
 	return s.views[layout]
 }
 
-func (s *Server) renderListing(w http.ResponseWriter, view *vfs.View, entries []fs.DirEntry, clean string) error {
-	data := pageData{Path: "/", Options: view.Facets()}
+func (s *Server) renderListing(w http.ResponseWriter, r *http.Request, view *vfs.View, entries []fs.DirEntry, clean string) error {
+	query := r.URL.Query()
+	data := pageData{
+		Path:    "/",
+		Query:   query.Get("q"),
+		Series:  query.Get("series"),
+		Project: query.Get("project"),
+		Arch:    query.Get("arch"),
+		ShowEOL: showEndOfLife(query),
+		Action:  r.URL.Path,
+		Options: view.Facets(),
+	}
+	if data.Action == "" {
+		data.Action = "/"
+	}
 	if clean != "" {
 		data.Path = "/" + clean + "/"
 		data.Parent = "/" + parentOf(clean)
@@ -155,6 +172,9 @@ func (s *Server) renderListing(w http.ResponseWriter, view *vfs.View, entries []
 				continue
 			}
 			if target.IsObject() {
+				if !data.ShowEOL && view.IsEndOfLife(target.Container, target.Object.Name) {
+					continue
+				}
 				data.Files = append(data.Files, entry{
 					Name:     e.Name(),
 					URL:      s.st.URL(target.Container, target.Object.Name),
@@ -172,6 +192,9 @@ func (s *Server) renderListing(w http.ResponseWriter, view *vfs.View, entries []
 		}
 		container, object, ok := view.Resolve(full)
 		if !ok {
+			continue
+		}
+		if !data.ShowEOL && view.IsEndOfLife(container, object) {
 			continue
 		}
 		info, _ := e.Info()
