@@ -1034,7 +1034,11 @@ func (s *Syncer) uploadMetadata(ctx context.Context, p prepared, target Target) 
 		return statusFailed, fmt.Errorf("%s: no source metadata for image", target.Source)
 	}
 	image := Target{Container: target.Container, Object: imageObject, Release: target.Release}
-	data, err := renderImageMetadata(image, file.MTime)
+	eol, err := readEOLDates(ubuntuDistroInfoPath)
+	if err != nil {
+		return statusFailed, fmt.Errorf("read distro-info: %w", err)
+	}
+	data, err := renderImageMetadata(image, file.MTime, time.Now(), eol)
 	if err != nil {
 		return statusFailed, err
 	}

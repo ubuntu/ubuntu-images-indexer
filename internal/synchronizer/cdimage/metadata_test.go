@@ -2,6 +2,7 @@ package cdimage
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -56,6 +57,12 @@ func TestParseDiskInfo(t *testing.T) {
 
 func TestRenderImageMetadata(t *testing.T) {
 	at := time.Date(2026, 4, 23, 10, 30, 45, 123456789, time.UTC)
+	now := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	eol := eolDates{
+		images.Series{Major: 10, Minor: 10}: time.Date(2012, 4, 10, 0, 0, 0, 0, time.UTC),
+		images.Series{Major: 24, Minor: 4}:  time.Date(2029, 5, 31, 0, 0, 0, 0, time.UTC),
+		images.Series{Major: 26, Minor: 4}:  time.Date(2031, 5, 29, 0, 0, 0, 0, time.UTC),
+	}
 	cases := []struct {
 		name      string
 		image     Target
@@ -65,6 +72,7 @@ func TestRenderImageMetadata(t *testing.T) {
 		series    string
 		arch      string
 		version   string
+		tags      []string
 		buildDate string
 	}{
 		{
@@ -76,6 +84,7 @@ func TestRenderImageMetadata(t *testing.T) {
 			series:    "24.04",
 			arch:      "amd64",
 			version:   "24.04.5",
+			tags:      []string{tagCanonical, tagSupported},
 			buildDate: "2026-04-23T10:30:45Z",
 		},
 		{
@@ -85,6 +94,7 @@ func TestRenderImageMetadata(t *testing.T) {
 			series:    "26.04",
 			arch:      "riscv64+icicle",
 			version:   "26.04",
+			tags:      []string{tagCanonical, tagConcept},
 			buildDate: "2026-04-23T10:30:45Z",
 		},
 		{
@@ -96,6 +106,7 @@ func TestRenderImageMetadata(t *testing.T) {
 			series:    "10.10",
 			arch:      "amd64",
 			version:   "10.10-beta",
+			tags:      []string{tagCommunity, tagEndOfLife},
 			buildDate: "2026-04-23T10:30:45Z",
 		},
 		{
@@ -105,11 +116,12 @@ func TestRenderImageMetadata(t *testing.T) {
 			series:    "24.04",
 			arch:      "amd64",
 			version:   "24",
+			tags:      []string{tagCanonical, tagSupported},
 			buildDate: "2026-04-23T10:30:45Z",
 		},
 	}
 	for _, tc := range cases {
-		data, err := renderImageMetadata(tc.image, at)
+		data, err := renderImageMetadata(tc.image, at, now, eol)
 		if err != nil {
 			t.Errorf("%s: renderImageMetadata: %v", tc.name, err)
 			continue
@@ -124,6 +136,9 @@ func TestRenderImageMetadata(t *testing.T) {
 		}
 		if got.Project != tc.project || got.Series != tc.series || got.Architecture != tc.arch || got.Version != tc.version || got.BuildDate != tc.buildDate {
 			t.Errorf("%s: metadata = %+v", tc.name, got)
+		}
+		if !slices.Equal(got.Tags, tc.tags) {
+			t.Errorf("%s: tags = %v; want %v", tc.name, got.Tags, tc.tags)
 		}
 		if tc.hasSub {
 			if got.Subproject == nil || *got.Subproject != tc.subproc {

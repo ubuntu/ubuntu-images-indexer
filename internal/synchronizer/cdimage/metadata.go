@@ -18,13 +18,14 @@ const metadataSuffix = ".metadata.json"
 
 // imageMetadata is the schema of an image's .metadata.json companion.
 type imageMetadata struct {
-	Name         string  `json:"name"`
-	Project      string  `json:"project"`
-	Subproject   *string `json:"subproject"`
-	BuildDate    string  `json:"build_date"`
-	Series       string  `json:"series"`
-	Architecture string  `json:"architecture"`
-	Version      string  `json:"version"`
+	Name         string   `json:"name"`
+	Project      string   `json:"project"`
+	Subproject   *string  `json:"subproject"`
+	BuildDate    string   `json:"build_date"`
+	Series       string   `json:"series"`
+	Architecture string   `json:"architecture"`
+	Version      string   `json:"version"`
+	Tags         []string `json:"tags"`
 }
 
 // metadataTarget returns the generated companion target for an image artifact.
@@ -53,8 +54,10 @@ func metadataImageObject(object string) (string, bool) {
 }
 
 // renderImageMetadata builds the JSON content of an image's metadata companion.
-// buildTime is the image's last modification time from the source listing.
-func renderImageMetadata(image Target, buildTime time.Time) ([]byte, error) {
+// buildTime is the image's last modification time from the source listing, now
+// decides whether the image's series is past end of life, and eol carries the
+// distro-info end-of-life dates.
+func renderImageMetadata(image Target, buildTime, now time.Time, eol eolDates) ([]byte, error) {
 	artifact, ok := images.ParseArtifact(image.Object)
 	if !ok {
 		return nil, fmt.Errorf("%s: cannot parse image artifact name", image.Object)
@@ -70,6 +73,7 @@ func renderImageMetadata(image Target, buildTime time.Time) ([]byte, error) {
 		Series:       series.String(),
 		Architecture: artifact.Architecture,
 		Version:      artifact.Version,
+		Tags:         imageTags(artifact, series, eol, now),
 	}
 	if artifact.Subproject != "" {
 		subproject := artifact.Subproject
