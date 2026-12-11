@@ -84,8 +84,18 @@ func TestViewFilterEOL(t *testing.T) {
 	} else if got := names(entries); len(got) != 0 {
 		t.Errorf("supported filter exposed end-of-life entries: %v", got)
 	}
-	if _, err := supported.Open("noble/" + filterEOL); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("supported filter opened an end-of-life image: %v", err)
+	for _, hidden := range []string{filterEOL, filterEOL + ".metadata.json", filterEOL + ".sha256"} {
+		if _, err := supported.Open("noble/" + hidden); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("supported filter opened end-of-life companion %q: %v", hidden, err)
+		}
+	}
+	if _, err := fs.Stat(supported, dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("supported filter kept the folder made empty by filtering: %v", err)
+	}
+	if entries, err := fs.ReadDir(supported, "noble"); err != nil {
+		t.Fatalf("ReadDir supported series: %v", err)
+	} else if slices.Contains(names(entries), "24.04.6") {
+		t.Errorf("supported filter kept the empty release folder: %v", names(entries))
 	}
 
 	archived := view.FilterEOL(EOLEndOfLifeOnly)
@@ -105,8 +115,18 @@ func TestViewFilterEOL(t *testing.T) {
 	} else if got := names(entries); len(got) != 0 {
 		t.Errorf("archive filter exposed supported entries: %v", got)
 	}
-	if _, err := archived.Open("noble/" + filterSupported); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("archive filter opened a supported image: %v", err)
+	for _, hidden := range []string{filterSupported, filterSupported + ".metadata.json", filterSupported + ".sha256"} {
+		if _, err := archived.Open("noble/" + hidden); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("archive filter opened supported companion %q: %v", hidden, err)
+		}
+	}
+	if _, err := fs.Stat(archived, "noble/24.04.5/ubuntu"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("archive filter kept the supported folder: %v", err)
+	}
+	if entries, err := fs.ReadDir(archived, "noble"); err != nil {
+		t.Fatalf("ReadDir archived series: %v", err)
+	} else if slices.Contains(names(entries), "24.04.5") {
+		t.Errorf("archive filter kept the supported release folder: %v", names(entries))
 	}
 
 	// Files with no metadata are treated as supported.
@@ -187,8 +207,8 @@ func TestRsyncDaemonServesFilteredFS(t *testing.T) {
 			want: []string{"ubuntu_desktop_24.04.5_amd64_20240418.iso"},
 		},
 		{
-			module: "supported", dir: "noble/24.04.6/ubuntu/",
-			absent: []string{"ubuntu_desktop_24.04.6_amd64_20240418.iso"},
+			module: "supported", dir: "noble/",
+			absent: []string{"24.04.6"},
 		},
 		{
 			module: "archived", dir: "noble/24.04.6/ubuntu/",
@@ -198,8 +218,8 @@ func TestRsyncDaemonServesFilteredFS(t *testing.T) {
 			},
 		},
 		{
-			module: "archived", dir: "noble/24.04.5/ubuntu/",
-			absent: []string{"ubuntu_desktop_24.04.5_amd64_20240418.iso"},
+			module: "archived", dir: "noble/",
+			absent: []string{"24.04.5"},
 		},
 	}
 	for _, tc := range cases {

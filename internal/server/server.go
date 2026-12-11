@@ -28,10 +28,11 @@ var (
 // Server serves the canonical images tree through the layout selected for each
 // request hostname, redirecting object requests to the object store.
 type Server struct {
-	st       storage.Storage
-	layouts  map[string]vfs.Layout // lower-case hostname -> layout
-	fallback vfs.Layout
-	views    vfs.Views // one view per known layout, built by the caller
+	st        storage.Storage
+	layouts   map[string]vfs.Layout // lower-case hostname -> layout
+	fallback  vfs.Layout
+	views     vfs.Views // one view per known layout, built by the caller
+	supported map[*vfs.View]fs.FS
 }
 
 // New returns a Server redirecting objects through st. The layouts map selects
@@ -43,12 +44,27 @@ func New(st storage.Storage, layouts map[string]vfs.Layout, views vfs.Views) *Se
 	for host, layout := range layouts {
 		hosts[strings.ToLower(host)] = layout
 	}
-	return &Server{
-		st:       st,
-		layouts:  hosts,
-		fallback: vfs.LayoutImages,
-		views:    views,
+	supported := make(map[*vfs.View]fs.FS, len(views))
+	for _, view := range views {
+		supported[view] = view.FilterEOL(vfs.EOLSupportedOnly)
 	}
+	return &Server{
+		st:        st,
+		layouts:   hosts,
+		fallback:  vfs.LayoutImages,
+		views:     views,
+		supported: supported,
+	}
+}
+
+// supportedView returns the view with end-of-life images and their companions
+// filtered out. The filtered filesystem is reused across requests so its empty
+// folder cache survives, and invalidates itself when the index snapshot changes.
+func (s *Server) supportedView(view *vfs.View) fs.FS {
+	if filtered, ok := s.supported[view]; ok {
+		return filtered
+	}
+	return view.FilterEOL(vfs.EOLSupportedOnly)
 }
 
 type entry struct {
@@ -150,6 +166,19 @@ func (s *Server) renderListing(w http.ResponseWriter, r *http.Request, view *vfs
 		data.Path = "/" + clean + "/"
 		data.Parent = "/" + parentOf(clean)
 	}
+	if !data.ShowEOL {
+		// Hide end-of-life images, their companions and any folder left empty
+		// by that filtering.
+		name := clean
+		if name == "" {
+			name = "."
+		}
+		var err error
+		entries, err = fs.ReadDir(s.supportedView(view), name)
+		if err != nil {
+			return err
+		}
+	}
 	for _, e := range entries {
 		full := e.Name()
 		if clean != "" {
@@ -172,9 +201,6 @@ func (s *Server) renderListing(w http.ResponseWriter, r *http.Request, view *vfs
 				continue
 			}
 			if target.IsObject() {
-				if !data.ShowEOL && view.IsEndOfLife(target.Container, target.Object.Name) {
-					continue
-				}
 				data.Files = append(data.Files, entry{
 					Name:     e.Name(),
 					URL:      s.st.URL(target.Container, target.Object.Name),
@@ -192,9 +218,6 @@ func (s *Server) renderListing(w http.ResponseWriter, r *http.Request, view *vfs
 		}
 		container, object, ok := view.Resolve(full)
 		if !ok {
-			continue
-		}
-		if !data.ShowEOL && view.IsEndOfLife(container, object) {
 			continue
 		}
 		info, _ := e.Info()
