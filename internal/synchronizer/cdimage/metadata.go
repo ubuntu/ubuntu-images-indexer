@@ -21,6 +21,7 @@ type imageMetadata struct {
 	Name         string   `json:"name"`
 	Project      string   `json:"project"`
 	Subproject   *string  `json:"subproject"`
+	BuildID      string   `json:"build_id"`
 	BuildDate    string   `json:"build_date"`
 	Series       string   `json:"series"`
 	Architecture string   `json:"architecture"`
@@ -69,6 +70,7 @@ func renderImageMetadata(image Target, buildTime, now time.Time, eol eolDates) (
 	meta := imageMetadata{
 		Name:         baseName(image.Object),
 		Project:      artifact.Project,
+		BuildID:      image.Serial.String(),
 		BuildDate:    buildTime.UTC().Format(time.RFC3339),
 		Series:       series.String(),
 		Architecture: artifact.Architecture,

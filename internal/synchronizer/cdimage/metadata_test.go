@@ -63,6 +63,7 @@ func TestRenderImageMetadata(t *testing.T) {
 		images.Series{Major: 24, Minor: 4}:  time.Date(2029, 5, 31, 0, 0, 0, 0, time.UTC),
 		images.Series{Major: 26, Minor: 4}:  time.Date(2031, 5, 29, 0, 0, 0, 0, time.UTC),
 	}
+	build := serial(t, "20260423.1")
 	cases := []struct {
 		name      string
 		image     Target
@@ -73,11 +74,12 @@ func TestRenderImageMetadata(t *testing.T) {
 		arch      string
 		version   string
 		tags      []string
+		buildID   string
 		buildDate string
 	}{
 		{
 			name:      "desktop ISO",
-			image:     Target{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso", Release: "24.04.5"},
+			image:     Target{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso", Release: "24.04.5", Serial: build},
 			subproc:   "desktop",
 			hasSub:    true,
 			project:   "ubuntu",
@@ -85,21 +87,23 @@ func TestRenderImageMetadata(t *testing.T) {
 			arch:      "amd64",
 			version:   "24.04.5",
 			tags:      []string{tagCanonical, tagSupported},
+			buildID:   "20260423.1",
 			buildDate: "2026-04-23T10:30:45Z",
 		},
 		{
 			name:      "architecture variant without subproject",
-			image:     Target{Container: "resolute", Object: "26.04/ubuntu/ubuntu_26.04_riscv64+icicle_20260418.iso", Release: "26.04"},
+			image:     Target{Container: "resolute", Object: "26.04/ubuntu/ubuntu_26.04_riscv64+icicle.iso", Release: "26.04", Serial: build},
 			project:   "ubuntu",
 			series:    "26.04",
 			arch:      "riscv64+icicle",
 			version:   "26.04",
 			tags:      []string{tagCanonical, tagConcept},
+			buildID:   "20260423.1",
 			buildDate: "2026-04-23T10:30:45Z",
 		},
 		{
 			name:      "milestone release",
-			image:     Target{Container: "maverick", Object: "10.10-beta/kubuntu/kubuntu_desktop_10.10-beta_amd64_20101010.iso", Release: "10.10-beta"},
+			image:     Target{Container: "maverick", Object: "10.10-beta/kubuntu/kubuntu_desktop_10.10-beta_amd64.iso", Release: "10.10-beta", Serial: build},
 			subproc:   "desktop",
 			hasSub:    true,
 			project:   "kubuntu",
@@ -107,16 +111,18 @@ func TestRenderImageMetadata(t *testing.T) {
 			arch:      "amd64",
 			version:   "10.10-beta",
 			tags:      []string{tagCommunity, tagBeta, tagEndOfLife},
+			buildID:   "20260423.1",
 			buildDate: "2026-04-23T10:30:45Z",
 		},
 		{
 			name:      "ubuntu-core uses its major version",
-			image:     Target{Container: "noble", Object: "24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.img.xz", Release: "24.04"},
+			image:     Target{Container: "noble", Object: "24.04/ubuntu-core/ubuntu-core_24_amd64.img.xz", Release: "24.04", Serial: build},
 			project:   "ubuntu-core",
 			series:    "24.04",
 			arch:      "amd64",
 			version:   "24",
 			tags:      []string{tagCanonical, tagSupported},
+			buildID:   "20260423.1",
 			buildDate: "2026-04-23T10:30:45Z",
 		},
 	}
@@ -134,7 +140,7 @@ func TestRenderImageMetadata(t *testing.T) {
 		if got.Name != baseName(tc.image.Object) {
 			t.Errorf("%s: name = %q; want %q", tc.name, got.Name, baseName(tc.image.Object))
 		}
-		if got.Project != tc.project || got.Series != tc.series || got.Architecture != tc.arch || got.Version != tc.version || got.BuildDate != tc.buildDate {
+		if got.Project != tc.project || got.Series != tc.series || got.Architecture != tc.arch || got.Version != tc.version || got.BuildID != tc.buildID || got.BuildDate != tc.buildDate {
 			t.Errorf("%s: metadata = %+v", tc.name, got)
 		}
 		if !slices.Equal(got.Tags, tc.tags) {
@@ -154,7 +160,7 @@ func TestRenderImageMetadata(t *testing.T) {
 }
 
 func TestMetadataTarget(t *testing.T) {
-	image := Target{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso", Source: "src", SourceName: "cdimage", Release: "24.04.5"}
+	image := Target{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso", Source: "src", SourceName: "cdimage", Release: "24.04.5"}
 	target := metadataTarget(image)
 	if target.Object != image.Object+metadataSuffix || target.Kind != KindMetadata || target.Source != image.Source || target.SourceName != image.SourceName || target.Release != image.Release {
 		t.Errorf("metadataTarget = %+v", target)

@@ -26,8 +26,8 @@ func (c *countingStorage) Open(_ context.Context, container, object string, offs
 
 func TestRefreshReadsMetadataOnce(t *testing.T) {
 	const (
-		first  = "24.04.6/ubuntu/ubuntu_desktop_24.04.6_amd64_20240418.iso"
-		second = "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso"
+		first  = "24.04.6/ubuntu/ubuntu_desktop_24.04.6_amd64.iso"
+		second = "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso"
 	)
 	st := &countingStorage{
 		fakeStorage: fakeStorage{objects: map[string][]storage.Object{

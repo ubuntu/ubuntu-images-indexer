@@ -753,8 +753,8 @@ func resultStatus(ctx context.Context, status string, err error) string {
 }
 
 // abortedISOUnitResults reports a unit that was not processed because the run
-// was cancelled. Its canonical targets are unknown until the ISO serial is
-// read, so the results only carry the source paths.
+// was cancelled. Its build ID is unknown until the ISO serial is read, so the
+// results only carry the source paths.
 func abortedISOUnitResults(unit isoUnit, err error) []Result {
 	reason := ""
 	if err != nil {
@@ -1033,7 +1033,7 @@ func (s *Syncer) uploadMetadata(ctx context.Context, p prepared, target Target) 
 	if !ok {
 		return statusFailed, fmt.Errorf("%s: no source metadata for image", target.Source)
 	}
-	image := Target{Container: target.Container, Object: imageObject, Release: target.Release}
+	image := Target{Container: target.Container, Object: imageObject, Release: target.Release, Serial: target.Serial}
 	eol, err := readEOLDates(ubuntuDistroInfoPath)
 	if err != nil {
 		return statusFailed, fmt.Errorf("read distro-info: %w", err)

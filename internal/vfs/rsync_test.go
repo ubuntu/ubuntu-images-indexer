@@ -119,7 +119,7 @@ func TestRsyncDaemonServesLatestSymlink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list through latest: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "ubuntu_desktop_24.04.5_amd64_20240418.iso") {
+	if !strings.Contains(out, "ubuntu_desktop_24.04.5_amd64.iso") {
 		t.Errorf("listing through latest is not the newest release:\n%s", out)
 	}
 
@@ -127,7 +127,7 @@ func TestRsyncDaemonServesLatestSymlink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list stable names: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "kubuntu_desktop_noble_amd64.iso -> kubuntu_desktop_24.04.5_amd64_20240418.iso") {
+	if !strings.Contains(out, "kubuntu_desktop_noble_amd64.iso -> kubuntu_desktop_24.04.5_amd64.iso") {
 		t.Errorf("listing missing codename-based symlink:\n%s", out)
 	}
 }

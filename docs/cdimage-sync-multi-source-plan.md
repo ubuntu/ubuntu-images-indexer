@@ -133,19 +133,19 @@ Examples:
 
 ```text
 noble/ubuntu-24.04.5-desktop-amd64.iso
--> noble / 24.04.5 / ubuntu / ubuntu_desktop_24.04.5_amd64_<serial>.iso
+-> noble / 24.04.5 / ubuntu / ubuntu_desktop_24.04.5_amd64.iso
 
 jammy/ubuntu-22.04.5-live-server-amd64.iso
--> jammy / 22.04.5 / ubuntu-server / ubuntu-server_live_22.04.5_amd64_<serial>.iso
+-> jammy / 22.04.5 / ubuntu-server / ubuntu-server_live_22.04.5_amd64.iso
 
 trusty/ubuntu-14.04.6-desktop-amd64.iso
--> trusty / 14.04.6 / ubuntu / ubuntu_desktop_14.04.6_amd64_<serial>.iso
+-> trusty / 14.04.6 / ubuntu / ubuntu_desktop_14.04.6_amd64.iso
 
 kubuntu/10.10/kubuntu-10.10-beta-desktop-amd64.iso
--> maverick / 10.10-beta / kubuntu / kubuntu_desktop_10.10-beta_amd64_<serial>.iso
+-> maverick / 10.10-beta / kubuntu / kubuntu_desktop_10.10-beta_amd64.iso
 
 ports/releases/gutsy/release/ubuntu-7.10-alternate-hppa.iso
--> gutsy / 7.10 / ubuntu / ubuntu_alternate_7.10_hppa_<serial>.iso
+-> gutsy / 7.10 / ubuntu / ubuntu_alternate_7.10_hppa.iso
 ```
 
 Legacy `ubuntu-core/releases/*` is deliberately excluded in the first pass.

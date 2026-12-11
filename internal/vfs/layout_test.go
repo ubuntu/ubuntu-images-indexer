@@ -18,47 +18,47 @@ func TestLayoutVirtual(t *testing.T) {
 		canonical string
 		want      []string
 	}{
-		{LayoutImages, "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso", []string{"noble/24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso"}},
-		{LayoutReleases, "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso", []string{"24.04/ubuntu-24.04.3-desktop-amd64.iso", "noble/ubuntu-24.04.3-desktop-amd64.iso"}},
-		{LayoutReleases, "24.04-beta/ubuntu/ubuntu_desktop_24.04-beta_amd64_20240322.iso", []string{"noble/ubuntu-24.04-beta-desktop-amd64.iso"}},
+		{LayoutImages, "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso", []string{"noble/24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso"}},
+		{LayoutReleases, "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso", []string{"24.04/ubuntu-24.04.3-desktop-amd64.iso", "noble/ubuntu-24.04.3-desktop-amd64.iso"}},
+		{LayoutReleases, "24.04-beta/ubuntu/ubuntu_desktop_24.04-beta_amd64.iso", []string{"noble/ubuntu-24.04-beta-desktop-amd64.iso"}},
 		{LayoutReleases, "24.04/netboot/amd64/linux", []string{"24.04/netboot/amd64/linux"}},
 		{LayoutReleases, "24.04/kubuntu/a.iso", nil},
-		{LayoutCDImage, "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso", []string{"ubuntu/releases/24.04/release/ubuntu-24.04.3-desktop-amd64.iso", "ubuntu/releases/noble/release/ubuntu-24.04.3-desktop-amd64.iso"}},
-		{LayoutCDImage, "24.04-beta/ubuntu/ubuntu_desktop_24.04-beta_amd64_20240322.iso", []string{"ubuntu/releases/noble/release/ubuntu-24.04-beta-desktop-amd64.iso"}},
-		{LayoutCDImage, "24.04.3/ubuntu-base/ubuntu-base_24.04.3_amd64_20240418.tar.gz", []string{"ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-amd64.tar.gz", "ubuntu-base/releases/noble/release/ubuntu-base-24.04.3-base-amd64.tar.gz"}},
-		{LayoutCDImage, "24.04.5/ubuntu-mini-iso/ubuntu-mini-iso_24.04.5_amd64_20240418.iso", []string{"ubuntu-mini-iso/releases/24.04/release/ubuntu-mini-iso-24.04.5-mini-iso-amd64.iso", "ubuntu-mini-iso/releases/noble/release/ubuntu-mini-iso-24.04.5-mini-iso-amd64.iso"}},
-		{LayoutCDImage, "24.04.3/xubuntu/xubuntu_minimal_24.04.3_amd64_20240418.iso", []string{"xubuntu/releases/24.04/release/xubuntu-24.04.3-minimal-amd64.iso", "xubuntu/releases/noble/release/xubuntu-24.04.3-minimal-amd64.iso"}},
-		{LayoutCDImage, "24.04.3/ubuntu-server/ubuntu-server_live_24.04.3_amd64_20240418.iso", []string{
+		{LayoutCDImage, "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso", []string{"ubuntu/releases/24.04/release/ubuntu-24.04.3-desktop-amd64.iso", "ubuntu/releases/noble/release/ubuntu-24.04.3-desktop-amd64.iso"}},
+		{LayoutCDImage, "24.04-beta/ubuntu/ubuntu_desktop_24.04-beta_amd64.iso", []string{"ubuntu/releases/noble/release/ubuntu-24.04-beta-desktop-amd64.iso"}},
+		{LayoutCDImage, "24.04.3/ubuntu-base/ubuntu-base_24.04.3_amd64.tar.gz", []string{"ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-amd64.tar.gz", "ubuntu-base/releases/noble/release/ubuntu-base-24.04.3-base-amd64.tar.gz"}},
+		{LayoutCDImage, "24.04.5/ubuntu-mini-iso/ubuntu-mini-iso_24.04.5_amd64.iso", []string{"ubuntu-mini-iso/releases/24.04/release/ubuntu-mini-iso-24.04.5-mini-iso-amd64.iso", "ubuntu-mini-iso/releases/noble/release/ubuntu-mini-iso-24.04.5-mini-iso-amd64.iso"}},
+		{LayoutCDImage, "24.04.3/xubuntu/xubuntu_minimal_24.04.3_amd64.iso", []string{"xubuntu/releases/24.04/release/xubuntu-24.04.3-minimal-amd64.iso", "xubuntu/releases/noble/release/xubuntu-24.04.3-minimal-amd64.iso"}},
+		{LayoutCDImage, "24.04.3/ubuntu-server/ubuntu-server_live_24.04.3_amd64.iso", []string{
 			"ubuntu-server/noble/daily-live/current/noble-live-server-amd64.iso",
 			"ubuntu/releases/24.04/release/ubuntu-24.04.3-live-server-amd64.iso",
 			"ubuntu/releases/noble/release/ubuntu-24.04.3-live-server-amd64.iso",
 		}},
-		{LayoutCDImage, "24.04/ubuntu-server/ubuntu-server_preinstalled_24.04_arm64_20240418.img.xz", []string{
+		{LayoutCDImage, "24.04/ubuntu-server/ubuntu-server_preinstalled_24.04_arm64.img.xz", []string{
 			"ubuntu-server/noble/daily-preinstalled/current/noble-preinstalled-server-arm64.img.xz",
 			"ubuntu/releases/24.04/release/ubuntu-24.04-preinstalled-server-arm64.img.xz",
 			"ubuntu/releases/noble/release/ubuntu-24.04-preinstalled-server-arm64.img.xz",
 		}},
-		{LayoutCDImage, "24.04/ubuntu-wsl/ubuntu-wsl_24.04_amd64_20240418.wsl", []string{
+		{LayoutCDImage, "24.04/ubuntu-wsl/ubuntu-wsl_24.04_amd64.wsl", []string{
 			"ubuntu-wsl/noble/daily-live/current/noble-wsl-amd64.wsl",
 			"ubuntu/releases/24.04/release/ubuntu-24.04-wsl-amd64.wsl",
 			"ubuntu/releases/noble/release/ubuntu-24.04-wsl-amd64.wsl",
 		}},
-		{LayoutReleases, "24.04/ubuntu-server/ubuntu-server_live_24.04_amd64_20240418.iso", []string{"24.04/ubuntu-24.04-live-server-amd64.iso", "noble/ubuntu-24.04-live-server-amd64.iso"}},
-		{LayoutReleases, "24.04/ubuntu-wsl/ubuntu-wsl_24.04_amd64_20240418.wsl", []string{"24.04/ubuntu-24.04-wsl-amd64.wsl", "noble/ubuntu-24.04-wsl-amd64.wsl"}},
-		{LayoutCDImage, "24.04/ubuntu-core/ubuntu-core_24_amd64_20240419.img.xz", []string{"ubuntu-core/24/stable/current/ubuntu-core-24-amd64.img.xz"}},
+		{LayoutReleases, "24.04/ubuntu-server/ubuntu-server_live_24.04_amd64.iso", []string{"24.04/ubuntu-24.04-live-server-amd64.iso", "noble/ubuntu-24.04-live-server-amd64.iso"}},
+		{LayoutReleases, "24.04/ubuntu-wsl/ubuntu-wsl_24.04_amd64.wsl", []string{"24.04/ubuntu-24.04-wsl-amd64.wsl", "noble/ubuntu-24.04-wsl-amd64.wsl"}},
+		{LayoutCDImage, "24.04/ubuntu-core/ubuntu-core_24_amd64.img.xz", []string{"ubuntu-core/24/stable/current/ubuntu-core-24-amd64.img.xz"}},
 		{LayoutCDImage, "24.04/netboot/amd64/linux", []string{"netboot/noble/amd64/linux"}},
-		{LayoutCDImage, "24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem_20260423-1.tar.gz", []string{
+		{LayoutCDImage, "24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem.tar.gz", []string{
 			"ubuntu/releases/24.04/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz",
 			"ubuntu/releases/noble/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz",
 		}},
-		{LayoutCDImage, "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240423-1.iso.manifest", []string{
+		{LayoutCDImage, "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.manifest", []string{
 			"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso.manifest",
 			"ubuntu/releases/noble/release/ubuntu-24.04.5-desktop-amd64.iso.manifest",
 			"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.manifest",
 			"ubuntu/releases/noble/release/ubuntu-24.04.5-desktop-amd64.manifest",
 		}},
-		{LayoutImages, "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240423-1.iso.manifest", []string{
-			"noble/24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240423-1.iso.manifest",
+		{LayoutImages, "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.manifest", []string{
+			"noble/24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.manifest",
 		}},
 	}
 	for _, tc := range cases {
@@ -97,22 +97,22 @@ func newLayoutView(t *testing.T, layout Layout) *View {
 	// {release}/{product}/{path}.
 	content := map[string]map[string]string{
 		"noble": {
-			"24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso":             "desktop",
-			"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso":             "noble-desktop",
-			"24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso.sha256":      "sums",
-			"24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso.sha256.gpg":  "signed sums",
-			"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso.sha256":      "sums5",
-			"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso.sha256.gpg":  "signed sums5",
-			"24.04/ubuntu-server/ubuntu-server_live_24.04_amd64_20240418.iso":      "server",
-			"24.04/ubuntu-wsl/ubuntu-wsl_24.04_amd64_20240418.wsl":                 "wsl",
-			"24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem_20260423.tar.gz": "netboot tarball",
-			"24.04/ubuntu-core/ubuntu-core_24_amd64_20240419.img.xz":               "core",
-			"24.04/netboot/amd64/linux":                                            "kernel",
-			"24.04.3/ubuntu-base/ubuntu-base_24.04.3_amd64_20240418.tar.gz":        "base",
-			"24.04.5/kubuntu/kubuntu_desktop_24.04.5_amd64_20240418.iso":           "kubuntu",
+			"24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso":             "desktop",
+			"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso":             "noble-desktop",
+			"24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso.sha256":      "sums",
+			"24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso.sha256.gpg":  "signed sums",
+			"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.sha256":      "sums5",
+			"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.sha256.gpg":  "signed sums5",
+			"24.04/ubuntu-server/ubuntu-server_live_24.04_amd64.iso":      "server",
+			"24.04/ubuntu-wsl/ubuntu-wsl_24.04_amd64.wsl":                 "wsl",
+			"24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem.tar.gz": "netboot tarball",
+			"24.04/ubuntu-core/ubuntu-core_24_amd64.img.xz":               "core",
+			"24.04/netboot/amd64/linux":                                   "kernel",
+			"24.04.3/ubuntu-base/ubuntu-base_24.04.3_amd64.tar.gz":        "base",
+			"24.04.5/kubuntu/kubuntu_desktop_24.04.5_amd64.iso":           "kubuntu",
 		},
 		"resolute": {
-			"26.04.1/ubuntu/ubuntu_desktop_26.04.1_amd64_20260418.iso": "resolute-desktop",
+			"26.04.1/ubuntu/ubuntu_desktop_26.04.1_amd64.iso": "resolute-desktop",
 		},
 	}
 	objects := map[string][]storage.Object{}
@@ -138,16 +138,16 @@ func TestViewResolve(t *testing.T) {
 		container string
 		object    string
 	}{
-		{LayoutImages, "noble/24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso", "noble", "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso"},
-		{LayoutReleases, "24.04/ubuntu-24.04.3-desktop-amd64.iso", "noble", "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso"},
-		{LayoutCDImage, "ubuntu/releases/24.04/release/ubuntu-24.04.3-desktop-amd64.iso", "noble", "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso"},
-		{LayoutCDImage, "ubuntu/releases/24.04/release/SHA256SUMS", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso.sha256"},
-		{LayoutCDImage, "ubuntu/releases/24.04/release/SHA256SUMS.gpg", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso.sha256.gpg"},
-		{LayoutCDImage, "ubuntu/releases/24.04/release/ubuntu-24.04-live-server-amd64.iso", "noble", "24.04/ubuntu-server/ubuntu-server_live_24.04_amd64_20240418.iso"},
-		{LayoutCDImage, "ubuntu/releases/noble/release/ubuntu-24.04-live-server-amd64.iso", "noble", "24.04/ubuntu-server/ubuntu-server_live_24.04_amd64_20240418.iso"},
-		{LayoutCDImage, "ubuntu/releases/24.04/release/ubuntu-24.04-wsl-amd64.wsl", "noble", "24.04/ubuntu-wsl/ubuntu-wsl_24.04_amd64_20240418.wsl"},
-		{LayoutCDImage, "ubuntu/releases/24.04/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz", "noble", "24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem_20260423.tar.gz"},
-		{LayoutCDImage, "ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz", "noble", "24.04/ubuntu-core/ubuntu-core_24_amd64_20240419.img.xz"},
+		{LayoutImages, "noble/24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso", "noble", "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso"},
+		{LayoutReleases, "24.04/ubuntu-24.04.3-desktop-amd64.iso", "noble", "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso"},
+		{LayoutCDImage, "ubuntu/releases/24.04/release/ubuntu-24.04.3-desktop-amd64.iso", "noble", "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso"},
+		{LayoutCDImage, "ubuntu/releases/24.04/release/SHA256SUMS", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.sha256"},
+		{LayoutCDImage, "ubuntu/releases/24.04/release/SHA256SUMS.gpg", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.sha256.gpg"},
+		{LayoutCDImage, "ubuntu/releases/24.04/release/ubuntu-24.04-live-server-amd64.iso", "noble", "24.04/ubuntu-server/ubuntu-server_live_24.04_amd64.iso"},
+		{LayoutCDImage, "ubuntu/releases/noble/release/ubuntu-24.04-live-server-amd64.iso", "noble", "24.04/ubuntu-server/ubuntu-server_live_24.04_amd64.iso"},
+		{LayoutCDImage, "ubuntu/releases/24.04/release/ubuntu-24.04-wsl-amd64.wsl", "noble", "24.04/ubuntu-wsl/ubuntu-wsl_24.04_amd64.wsl"},
+		{LayoutCDImage, "ubuntu/releases/24.04/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz", "noble", "24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem.tar.gz"},
+		{LayoutCDImage, "ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz", "noble", "24.04/ubuntu-core/ubuntu-core_24_amd64.img.xz"},
 	}
 	for _, tc := range cases {
 		v := newLayoutView(t, tc.layout)
@@ -209,12 +209,12 @@ func TestViewChecksumAliases(t *testing.T) {
 	st := fakeStorage{
 		objects: map[string][]storage.Object{
 			"noble": {
-				{Name: "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso"},
-				{Name: "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso.sha256"},
-				{Name: "24.04.3/lubuntu/lubuntu_desktop_24.04.3_amd64_20240418.iso.sha256"},
+				{Name: "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso"},
+				{Name: "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso.sha256"},
+				{Name: "24.04.3/lubuntu/lubuntu_desktop_24.04.3_amd64.iso.sha256"},
 			},
 		},
-		content: map[string]string{"noble/24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso.sha256": "sums"},
+		content: map[string]string{"noble/24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso.sha256": "sums"},
 	}
 	idx := index.New()
 	if err := idx.Refresh(context.Background(), st); err != nil {
@@ -258,7 +258,7 @@ func TestLayoutOldReleasesVirtual(t *testing.T) {
 		want      []string
 	}{
 		{
-			"24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso",
+			"24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso",
 			[]string{
 				"24.04/ubuntu-24.04.3-desktop-amd64.iso",
 				"noble/ubuntu-24.04.3-desktop-amd64.iso",
@@ -272,7 +272,7 @@ func TestLayoutOldReleasesVirtual(t *testing.T) {
 			},
 		},
 		{
-			"24.04.5/kubuntu/kubuntu_desktop_24.04.5_amd64_20240418.iso",
+			"24.04.5/kubuntu/kubuntu_desktop_24.04.5_amd64.iso",
 			[]string{
 				"kubuntu/24.04/kubuntu-24.04.5-desktop-amd64.iso",
 				"kubuntu/noble/kubuntu-24.04.5-desktop-amd64.iso",
@@ -362,16 +362,16 @@ func TestViewImagesTree(t *testing.T) {
 	v := newLayoutView(t, LayoutImages)
 	// The images layout keeps the canonical tree but prefixes each path with
 	// the object's (per-series) container.
-	if got := readFile(t, v, "noble/24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso"); got != "desktop" {
+	if got := readFile(t, v, "noble/24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso"); got != "desktop" {
 		t.Errorf("content = %q", got)
 	}
-	if got := readFile(t, v, "noble/24.04.5/kubuntu/kubuntu_desktop_24.04.5_amd64_20240418.iso"); got != "kubuntu" {
+	if got := readFile(t, v, "noble/24.04.5/kubuntu/kubuntu_desktop_24.04.5_amd64.iso"); got != "kubuntu" {
 		t.Errorf("kubuntu content = %q", got)
 	}
 	// The codename-based alias exists only in the virtual latest folder, not
 	// beside the real artifact.
 	const stable = "noble/latest/kubuntu/kubuntu_desktop_noble_amd64.iso"
-	if got, err := fs.ReadLink(v, stable); err != nil || got != "kubuntu_desktop_24.04.5_amd64_20240418.iso" {
+	if got, err := fs.ReadLink(v, stable); err != nil || got != "kubuntu_desktop_24.04.5_amd64.iso" {
 		t.Errorf("ReadLink(%q) = %q, %v", stable, got, err)
 	}
 	if got := readFile(t, v, stable); got != "kubuntu" {
@@ -380,7 +380,7 @@ func TestViewImagesTree(t *testing.T) {
 	if _, err := fs.Lstat(v, "noble/24.04.5/kubuntu/kubuntu_desktop_noble_amd64.iso"); err == nil {
 		t.Error("codename-based alias leaked into the real release folder")
 	}
-	if got := readFile(t, v, "resolute/26.04.1/ubuntu/ubuntu_desktop_26.04.1_amd64_20260418.iso"); got != "resolute-desktop" {
+	if got := readFile(t, v, "resolute/26.04.1/ubuntu/ubuntu_desktop_26.04.1_amd64.iso"); got != "resolute-desktop" {
 		t.Errorf("resolute content = %q", got)
 	}
 }
@@ -391,19 +391,19 @@ func TestViewLatest(t *testing.T) {
 	st := fakeStorage{
 		objects: map[string][]storage.Object{
 			"noble": {
-				{Name: "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso"},
-				{Name: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso"},
-				{Name: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso.sha256"},
-				{Name: "24.04/ubuntu-server/ubuntu-server_live_24.04_amd64_20240418.iso"},
+				{Name: "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso"},
+				{Name: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso"},
+				{Name: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.sha256"},
+				{Name: "24.04/ubuntu-server/ubuntu-server_live_24.04_amd64.iso"},
 			},
 			"resolute": {
-				{Name: "26.04.1/ubuntu/ubuntu_desktop_26.04.1_amd64_20260418.iso"},
+				{Name: "26.04.1/ubuntu/ubuntu_desktop_26.04.1_amd64.iso"},
 				// A stray object from a later series must not become resolute's
 				// latest release.
-				{Name: "26.10/ubuntu/ubuntu_desktop_26.10_amd64_20260418.iso"},
+				{Name: "26.10/ubuntu/ubuntu_desktop_26.10_amd64.iso"},
 			},
 		},
-		content: map[string]string{"noble/24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso.sha256": "sums"},
+		content: map[string]string{"noble/24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.sha256": "sums"},
 	}
 	idx := index.New()
 	if err := idx.Refresh(context.Background(), st); err != nil {
@@ -418,8 +418,8 @@ func TestViewLatest(t *testing.T) {
 		ok      bool
 	}{
 		{"noble/latest/ubuntu", "noble/24.04.5/ubuntu", true},
-		{"noble/latest/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso", "noble/24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso", true},
-		{"noble/latest/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso.sha256", "noble/24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso.sha256", true},
+		{"noble/latest/ubuntu/ubuntu_desktop_24.04.5_amd64.iso", "noble/24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso", true},
+		{"noble/latest/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.sha256", "noble/24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.sha256", true},
 		{"noble/latest/ubuntu-server", "noble/24.04/ubuntu-server", true},
 		{"resolute/latest/ubuntu", "resolute/26.04.1/ubuntu", true},
 		{"noble/latest/nope", "", false},
@@ -511,13 +511,13 @@ func TestViewRootListing(t *testing.T) {
 func TestViewAggregatesContainers(t *testing.T) {
 	st := fakeStorage{
 		objects: map[string][]storage.Object{
-			"focal":    {{Name: "20.04.6/ubuntu/ubuntu_desktop_20.04.6_amd64_20200418.iso", Size: 5}},
-			"noble":    {{Name: "24.04/ubuntu/ubuntu_desktop_24.04_amd64_20240418.iso", Size: 5}},
+			"focal":    {{Name: "20.04.6/ubuntu/ubuntu_desktop_20.04.6_amd64.iso", Size: 5}},
+			"noble":    {{Name: "24.04/ubuntu/ubuntu_desktop_24.04_amd64.iso", Size: 5}},
 			"releases": {{Name: "HEADER.html", Size: 9}},
 		},
 		content: map[string]string{
-			"focal/20.04.6/ubuntu/ubuntu_desktop_20.04.6_amd64_20200418.iso": "focal",
-			"noble/24.04/ubuntu/ubuntu_desktop_24.04_amd64_20240418.iso":     "noble",
+			"focal/20.04.6/ubuntu/ubuntu_desktop_20.04.6_amd64.iso": "focal",
+			"noble/24.04/ubuntu/ubuntu_desktop_24.04_amd64.iso":     "noble",
 		},
 	}
 	idx := index.New()
@@ -565,47 +565,30 @@ func TestViewAggregatesContainers(t *testing.T) {
 	if want := "focal,noble"; strings.Join(got, ",") != want {
 		t.Fatalf("images root entries = %v, want %v", got, want)
 	}
-	if c := readFile(t, vi, "noble/24.04/ubuntu/ubuntu_desktop_24.04_amd64_20240418.iso"); c != "noble" {
+	if c := readFile(t, vi, "noble/24.04/ubuntu/ubuntu_desktop_24.04_amd64.iso"); c != "noble" {
 		t.Errorf("images noble content = %q", c)
 	}
-	if c := readFile(t, vi, "focal/20.04.6/ubuntu/ubuntu_desktop_20.04.6_amd64_20200418.iso"); c != "focal" {
+	if c := readFile(t, vi, "focal/20.04.6/ubuntu/ubuntu_desktop_20.04.6_amd64.iso"); c != "focal" {
 		t.Errorf("images focal content = %q", c)
 	}
 }
 
-// TestViewSerialSelection checks that several builds of the same point release
-// are add-only objects in the canonical tree, while each legacy path serves the
-// newest serial. The latest overlay lists only that newest build.
-func TestViewSerialSelection(t *testing.T) {
-	const (
-		old = "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso"
-		mid = "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240425-1.iso"
-		new = "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240425-2.iso"
-	)
+// TestViewLatestSelection checks that the latest overlay exposes an artifact
+// by its stable codename alias without the point release in the name.
+func TestViewLatestSelection(t *testing.T) {
+	const image = "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso"
 	st := fakeStorage{
 		objects: map[string][]storage.Object{
 			"noble": {
-				{Name: old},
-				{Name: old + ".sha256"},
-				{Name: old + ".sha256.gpg"},
-				{Name: mid},
-				{Name: mid + ".sha256"},
-				{Name: mid + ".sha256.gpg"},
-				{Name: new},
-				{Name: new + ".sha256"},
-				{Name: new + ".sha256.gpg"},
+				{Name: image},
+				{Name: image + ".sha256"},
+				{Name: image + ".sha256.gpg"},
 			},
 		},
 		content: map[string]string{
-			"noble/" + old:                 "old",
-			"noble/" + old + ".sha256":     "old sums",
-			"noble/" + old + ".sha256.gpg": "old signed",
-			"noble/" + mid:                 "mid",
-			"noble/" + mid + ".sha256":     "mid sums",
-			"noble/" + mid + ".sha256.gpg": "mid signed",
-			"noble/" + new:                 "new",
-			"noble/" + new + ".sha256":     "new sums",
-			"noble/" + new + ".sha256.gpg": "new signed",
+			"noble/" + image:                 "desktop",
+			"noble/" + image + ".sha256":     "sums",
+			"noble/" + image + ".sha256.gpg": "signed",
 		},
 	}
 	idx := index.New()
@@ -620,9 +603,9 @@ func TestViewSerialSelection(t *testing.T) {
 		object string
 		body   string
 	}{
-		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", new, "new"},
-		{"ubuntu/releases/24.04/release/SHA256SUMS", new + ".sha256", "new sums"},
-		{"ubuntu/releases/24.04/release/SHA256SUMS.gpg", new + ".sha256.gpg", "new signed"},
+		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", image, "desktop"},
+		{"ubuntu/releases/24.04/release/SHA256SUMS", image + ".sha256", "sums"},
+		{"ubuntu/releases/24.04/release/SHA256SUMS.gpg", image + ".sha256.gpg", "signed"},
 	}
 	for _, tc := range cases {
 		container, object, ok := cdimage.Resolve(tc.path)
@@ -635,8 +618,8 @@ func TestViewSerialSelection(t *testing.T) {
 		}
 	}
 
-	// The canonical latest overlay exposes only the newest serial, and its
-	// stable codename alias points there.
+	// The canonical latest overlay exposes the artifact and its stable
+	// codename alias.
 	images := cat.View(context.Background(), st, LayoutImages)
 	entries, err := fs.ReadDir(images, "noble/latest/ubuntu")
 	if err != nil {
@@ -646,12 +629,12 @@ func TestViewSerialSelection(t *testing.T) {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	want := []string{"ubuntu_desktop_24.04.5_amd64_20240425-2.iso", "ubuntu_desktop_24.04.5_amd64_20240425-2.iso.sha256", "ubuntu_desktop_24.04.5_amd64_20240425-2.iso.sha256.gpg", "ubuntu_desktop_noble_amd64.iso", "ubuntu_desktop_noble_amd64.iso.sha256", "ubuntu_desktop_noble_amd64.iso.sha256.gpg"}
+	want := []string{"ubuntu_desktop_24.04.5_amd64.iso", "ubuntu_desktop_24.04.5_amd64.iso.sha256", "ubuntu_desktop_24.04.5_amd64.iso.sha256.gpg", "ubuntu_desktop_noble_amd64.iso", "ubuntu_desktop_noble_amd64.iso.sha256", "ubuntu_desktop_noble_amd64.iso.sha256.gpg"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Errorf("latest entries = %v; want %v", names, want)
 	}
-	if got, err := fs.ReadLink(images, "noble/latest/ubuntu/ubuntu_desktop_noble_amd64.iso"); err != nil || got != "ubuntu_desktop_24.04.5_amd64_20240425-2.iso" {
-		t.Errorf("latest stable alias = %q, %v; want newest serial", got, err)
+	if got, err := fs.ReadLink(images, "noble/latest/ubuntu/ubuntu_desktop_noble_amd64.iso"); err != nil || got != "ubuntu_desktop_24.04.5_amd64.iso" {
+		t.Errorf("latest stable alias = %q, %v; want the image", got, err)
 	}
 }
 

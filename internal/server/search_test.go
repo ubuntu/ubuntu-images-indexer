@@ -14,13 +14,13 @@ func searchTestServer(t *testing.T) *Server {
 	t.Helper()
 	st := fakeStorage{objects: map[string][]storage.Object{
 		"noble": {
-			{Name: "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso", Size: 2048},
-			{Name: "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso.sha256", Size: 64},
-			{Name: "24.04.3/ubuntu/ubuntu_desktop_24.04.3_arm64_20240418.iso", Size: 2048},
-			{Name: "24.04.3/kubuntu/kubuntu_desktop_24.04.3_amd64_20240418.iso", Size: 2048},
+			{Name: "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso", Size: 2048},
+			{Name: "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso.sha256", Size: 64},
+			{Name: "24.04.3/ubuntu/ubuntu_desktop_24.04.3_arm64.iso", Size: 2048},
+			{Name: "24.04.3/kubuntu/kubuntu_desktop_24.04.3_amd64.iso", Size: 2048},
 		},
 		"resolute": {
-			{Name: "26.04/ubuntu/ubuntu_desktop_26.04_amd64_20260418.iso", Size: 2048},
+			{Name: "26.04/ubuntu/ubuntu_desktop_26.04_amd64.iso", Size: 2048},
 		},
 	}}
 	return newServer(t, st, nil)
@@ -39,13 +39,13 @@ func search(t *testing.T, s *Server, target string) string {
 func TestSearchListsImagesWithDirectAndFolderLinks(t *testing.T) {
 	body := search(t, searchTestServer(t), "/search")
 
-	if !strings.Contains(body, `href="https://store/noble/24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso"`) {
+	if !strings.Contains(body, `href="https://store/noble/24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso"`) {
 		t.Errorf("search missing direct image link: %s", body)
 	}
 	if !strings.Contains(body, `href="/noble/24.04.3/ubuntu/"`) {
 		t.Errorf("search missing folder link: %s", body)
 	}
-	if strings.Contains(body, "ubuntu_desktop_24.04.3_amd64_20240418.iso.sha256") {
+	if strings.Contains(body, "ubuntu_desktop_24.04.3_amd64.iso.sha256") {
 		t.Errorf("search listed a companion checksum: %s", body)
 	}
 }
@@ -53,9 +53,9 @@ func TestSearchListsImagesWithDirectAndFolderLinks(t *testing.T) {
 func TestSearchFilters(t *testing.T) {
 	s := searchTestServer(t)
 	cases := map[string]string{
-		"?q=kubuntu":                   "kubuntu_desktop_24.04.3_amd64_20240418.iso",
-		"?release=noble&arch=arm64":    "ubuntu_desktop_24.04.3_arm64_20240418.iso",
-		"?series=26.04&product=ubuntu": "ubuntu_desktop_26.04_amd64_20260418.iso",
+		"?q=kubuntu":                   "kubuntu_desktop_24.04.3_amd64.iso",
+		"?release=noble&arch=arm64":    "ubuntu_desktop_24.04.3_arm64.iso",
+		"?series=26.04&product=ubuntu": "ubuntu_desktop_26.04_amd64.iso",
 	}
 	for query, want := range cases {
 		body := search(t, s, "/search"+query)
@@ -66,9 +66,9 @@ func TestSearchFilters(t *testing.T) {
 
 	body := search(t, s, "/search?release=noble&arch=arm64")
 	for _, unwanted := range []string{
-		"ubuntu_desktop_24.04.3_amd64_20240418.iso",
-		"kubuntu_desktop_24.04.3_amd64_20240418.iso",
-		"ubuntu_desktop_26.04_amd64_20260418.iso",
+		"ubuntu_desktop_24.04.3_amd64.iso",
+		"kubuntu_desktop_24.04.3_amd64.iso",
+		"ubuntu_desktop_26.04_amd64.iso",
 	} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("filtered search still contains %q: %s", unwanted, body)
@@ -116,9 +116,9 @@ func TestListingDropdownsListIndexValues(t *testing.T) {
 func endOfLifeTestServer(t *testing.T) *Server {
 	t.Helper()
 	const (
-		eol       = "24.04.6/ubuntu/ubuntu_desktop_24.04.6_amd64_20240418.iso"
-		supported = "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso"
-		noMeta    = "24.04.4/kubuntu/kubuntu_desktop_24.04.4_amd64_20240418.iso"
+		eol       = "24.04.6/ubuntu/ubuntu_desktop_24.04.6_amd64.iso"
+		supported = "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso"
+		noMeta    = "24.04.4/kubuntu/kubuntu_desktop_24.04.4_amd64.iso"
 	)
 	st := fakeStorage{
 		objects: map[string][]storage.Object{
@@ -142,15 +142,15 @@ func endOfLifeTestServer(t *testing.T) *Server {
 
 func TestSearchHidesEndOfLifeByDefault(t *testing.T) {
 	s := endOfLifeTestServer(t)
-	const eol = "ubuntu_desktop_24.04.6_amd64_20240418.iso"
+	const eol = "ubuntu_desktop_24.04.6_amd64.iso"
 
 	body := search(t, s, "/search")
 	if strings.Contains(body, eol) {
 		t.Errorf("search displayed an end-of-life image by default: %s", body)
 	}
 	for _, want := range []string{
-		"ubuntu_desktop_24.04.5_amd64_20240418.iso",
-		"kubuntu_desktop_24.04.4_amd64_20240418.iso",
+		"ubuntu_desktop_24.04.5_amd64.iso",
+		"kubuntu_desktop_24.04.4_amd64.iso",
 		`type="checkbox" name="show-eol"`,
 	} {
 		if !strings.Contains(body, want) {
@@ -170,7 +170,7 @@ func TestSearchHidesEndOfLifeByDefault(t *testing.T) {
 func TestListingHidesEndOfLifeByDefault(t *testing.T) {
 	s := endOfLifeTestServer(t)
 	const dir = "/noble/24.04.6/ubuntu/"
-	const eol = "ubuntu_desktop_24.04.6_amd64_20240418.iso"
+	const eol = "ubuntu_desktop_24.04.6_amd64.iso"
 
 	body := search(t, s, dir)
 	for _, hidden := range []string{
@@ -197,9 +197,9 @@ func TestListingHidesEndOfLifeByDefault(t *testing.T) {
 	// A supported image keeps its folder and companions visible.
 	body = search(t, s, "/noble/24.04.5/ubuntu/")
 	for _, want := range []string{
-		"ubuntu_desktop_24.04.5_amd64_20240418.iso",
-		"ubuntu_desktop_24.04.5_amd64_20240418.iso.metadata.json",
-		"ubuntu_desktop_24.04.5_amd64_20240418.iso.sha256",
+		"ubuntu_desktop_24.04.5_amd64.iso",
+		"ubuntu_desktop_24.04.5_amd64.iso.metadata.json",
+		"ubuntu_desktop_24.04.5_amd64.iso.sha256",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("supported folder missing %q: %s", want, body)
@@ -221,7 +221,7 @@ func TestListingHidesEndOfLifeByDefault(t *testing.T) {
 func TestSearchOnLegacyHost(t *testing.T) {
 	st := fakeStorage{objects: map[string][]storage.Object{
 		"noble": {
-			{Name: "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso", Size: 2048},
+			{Name: "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso", Size: 2048},
 		},
 	}}
 	s := newServer(t, st, map[string]vfs.Layout{"cdimage.ubuntu.com": vfs.LayoutCDImage})
@@ -236,7 +236,7 @@ func TestSearchOnLegacyHost(t *testing.T) {
 	if !strings.Contains(body, `href="/ubuntu/releases/24.04/release/"`) {
 		t.Errorf("legacy search missing legacy folder link: %s", body)
 	}
-	if !strings.Contains(body, `href="https://store/noble/24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso"`) {
+	if !strings.Contains(body, `href="https://store/noble/24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso"`) {
 		t.Errorf("legacy search missing direct image link: %s", body)
 	}
 }

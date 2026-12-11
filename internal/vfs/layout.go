@@ -199,8 +199,8 @@ var replacementPrimaryExtensions = []string{
 
 // companionReplacementName rewrites a canonical companion name that attaches a
 // replacement companion suffix to the image's full name, such as
-// ubuntu_..._serial.iso.manifest, to the legacy canonical spelling
-// ubuntu_..._serial.manifest that names the same object upstream.
+// ubuntu_..._amd64.iso.manifest, to the legacy canonical spelling
+// ubuntu_..._amd64.manifest that names the same object upstream.
 func companionReplacementName(name string) (string, bool) {
 	obj, ok := images.Parse("", name)
 	if !ok {
@@ -651,7 +651,6 @@ func (v *View) ensureLocked() {
 			cobj := canonicalObject{container: container, object: obj}
 			if o, ok := images.Parse(container, obj.Name); ok {
 				cobj.release = o.Release
-				cobj.serial, _ = o.Serial()
 				if o.Project != "" {
 					projects[o.Project] = struct{}{}
 				}
@@ -720,8 +719,7 @@ func (v *View) ensureLocked() {
 
 // latestOverlayLocked builds the canonical layout's virtual latest folder. It
 // contains each product's newest release, plus codename-based aliases of that
-// release's artifacts. When the same artifact was rebuilt, only its newest
-// serial appears. The aliases live only in this overlay, never in the real
+// release's artifacts. The aliases live only in this overlay, never in the real
 // release directories. latestRoots keeps the "latest" symlinks of each series
 // container.
 func (v *View) latestOverlayLocked(objects map[string]canonicalObject) (latestRoots map[string]string, latestObjects map[string]canonicalObject, latestLinks map[string]string) {
@@ -755,8 +753,7 @@ func (v *View) latestOverlayLocked(objects map[string]canonicalObject) (latestRo
 	}
 	slices.Sort(names)
 
-	// The latest folder exposes one object per artifact identity: when the
-	// same point release was rebuilt, only its newest serial is listed.
+	// The latest folder exposes one object per artifact identity.
 	type latestCandidate struct {
 		container string
 		obj       canonicalObject
@@ -833,10 +830,8 @@ func (v *View) latestOverlayLocked(objects map[string]canonicalObject) (latestRo
 	return latestRoots, latestObjects, latestLinks
 }
 
-// latestIdentity names an artifact independently of its build serial, so that
-// rebuilding the same artifact within a point release selects one entry in the
-// latest overlay. Objects that are not artifacts have no serial to remove and
-// are identified by their path.
+// latestIdentity names an artifact so the latest overlay keeps one entry per
+// identity. Objects that are not artifacts are identified by their path.
 func latestIdentity(obj images.Object) string {
 	if obj.Project == "" {
 		return obj.Product + "\x00" + obj.Path
@@ -853,7 +848,7 @@ func latestIdentity(obj images.Object) string {
 }
 
 // stableArtifactName rebuilds an artifact name with the series codename in
-// place of its version and without its build date, as in
+// place of its point release version, as in
 // {project}[_{subproject}]_{codename}_{arch}{ext}.
 func stableArtifactName(obj images.Object, codename string) string {
 	var b strings.Builder
@@ -873,9 +868,8 @@ func stableArtifactName(obj images.Object, codename string) string {
 // addChecksumAliases materialises the folder-level checksum files the old
 // cdimage tree kept next to every set of images: SHA256SUMS and SHA256SUMS.gpg.
 // The canonical tree keeps a checksum per artifact instead, so each alias takes
-// the checksum of the newest release and build whose image is served in the
-// same directory. A real SHA256SUMS object in the canonical tree is left
-// untouched.
+// the checksum of the newest release whose image is served in the same
+// directory. A real SHA256SUMS object in the canonical tree is left untouched.
 func addChecksumAliases(objects map[string]canonicalObject) {
 	names := make([]string, 0, len(objects))
 	for name := range objects {

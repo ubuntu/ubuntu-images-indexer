@@ -6,28 +6,21 @@ import (
 	"time"
 )
 
-// Serial identifies one build of an artifact. Canonical object names spell it
-// as YYYYMMDD or YYYYMMDD-X, where X is the build number within the day. The
-// source tree spells the build counter with a dot (YYYYMMDD.X); ParseSerial
-// accepts both spellings and String always emits the canonical hyphen form.
+// Serial identifies one build of an artifact. The source tree and the image
+// metadata spell it as YYYYMMDD or YYYYMMDD.X, where X is the build number
+// within the day. String emits that dotted spelling.
 type Serial struct {
 	Date  time.Time // build date, midnight UTC
 	Build int       // 0 means no suffix
 }
 
-// ParseSerial parses a serial in canonical (YYYYMMDD, YYYYMMDD-X) or legacy
-// (YYYYMMDD, YYYYMMDD.X) spelling. A build counter of zero is normalised to no
-// suffix.
+// ParseSerial parses a dotted serial (YYYYMMDD or YYYYMMDD.X). A build counter
+// of zero is normalised to no suffix.
 func ParseSerial(s string) (Serial, bool) {
 	if s == "" {
 		return Serial{}, false
 	}
-	datePart, buildPart := s, ""
-	hasBuild := false
-	if i := strings.IndexAny(s, "-."); i >= 0 {
-		datePart, buildPart = s[:i], s[i+1:]
-		hasBuild = true
-	}
+	datePart, buildPart, hasBuild := strings.Cut(s, ".")
 	if len(datePart) != 8 || !allDigits(datePart) {
 		return Serial{}, false
 	}
@@ -56,14 +49,14 @@ func DateSerial(t time.Time) Serial {
 	return Serial{Date: time.Date(year, month, day, 0, 0, 0, 0, time.UTC)}
 }
 
-// String renders the serial in canonical spelling.
+// String renders the serial in the dotted source spelling.
 func (s Serial) String() string {
 	if s.Date.IsZero() {
 		return ""
 	}
 	out := s.Date.Format("20060102")
 	if s.Build > 0 {
-		out += "-" + strconv.Itoa(s.Build)
+		out += "." + strconv.Itoa(s.Build)
 	}
 	return out
 }

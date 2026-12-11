@@ -116,53 +116,48 @@ func TestParseArtifact(t *testing.T) {
 		ok   bool
 	}{
 		{
-			"ubuntu_desktop_24.04.3_amd64_20240418.iso",
-			Artifact{"ubuntu", "desktop", "24.04.3", "amd64", "20240418", ".iso"},
+			"ubuntu_desktop_24.04.3_amd64.iso",
+			Artifact{"ubuntu", "desktop", "24.04.3", "amd64", ".iso"},
 			true,
 		},
 		{
-			"kubuntu_desktop_24.04.5_amd64_20240418.iso.zsync",
-			Artifact{"kubuntu", "desktop", "24.04.5", "amd64", "20240418", ".iso.zsync"},
+			"kubuntu_desktop_24.04.5_amd64.iso.zsync",
+			Artifact{"kubuntu", "desktop", "24.04.5", "amd64", ".iso.zsync"},
 			true,
 		},
 		{
-			"ubuntu-server_live_24.04.3_arm64_20240418.iso",
-			Artifact{"ubuntu-server", "live", "24.04.3", "arm64", "20240418", ".iso"},
+			"ubuntu-server_live_24.04.3_arm64.iso",
+			Artifact{"ubuntu-server", "live", "24.04.3", "arm64", ".iso"},
 			true,
 		},
 		{
-			"ubuntu-base_26.04_amd64_20260418.tar.gz",
-			Artifact{"ubuntu-base", "", "26.04", "amd64", "20260418", ".tar.gz"},
+			"ubuntu-base_26.04_amd64.tar.gz",
+			Artifact{"ubuntu-base", "", "26.04", "amd64", ".tar.gz"},
 			true,
 		},
 		{
-			"ubuntu-core_24_amd64_20240419.img.xz",
-			Artifact{"ubuntu-core", "", "24", "amd64", "20240419", ".img.xz"},
+			"ubuntu-core_24_amd64.img.xz",
+			Artifact{"ubuntu-core", "", "24", "amd64", ".img.xz"},
 			true,
 		},
 		{
-			"xubuntu_minimal_24.04.3_amd64_20240418.iso.sha256.gpg",
-			Artifact{"xubuntu", "minimal", "24.04.3", "amd64", "20240418", ".iso.sha256.gpg"},
+			"xubuntu_minimal_24.04.3_amd64.iso.sha256.gpg",
+			Artifact{"xubuntu", "minimal", "24.04.3", "amd64", ".iso.sha256.gpg"},
 			true,
 		},
 		{
-			"24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso",
-			Artifact{"ubuntu", "desktop", "24.04.3", "amd64", "20240418", ".iso"},
+			"24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso",
+			Artifact{"ubuntu", "desktop", "24.04.3", "amd64", ".iso"},
 			true,
 		},
 		{
-			"ubuntu_desktop_24.04.3_amd64_20240418-1.iso",
-			Artifact{"ubuntu", "desktop", "24.04.3", "amd64", "20240418-1", ".iso"},
+			"ubuntu_netboot_24.04.5_arm64+largemem.tar.gz",
+			Artifact{"ubuntu", "netboot", "24.04.5", "arm64+largemem", ".tar.gz"},
 			true,
 		},
 		{
-			"ubuntu_netboot_24.04.5_arm64+largemem_20240418-2.tar.gz",
-			Artifact{"ubuntu", "netboot", "24.04.5", "arm64+largemem", "20240418-2", ".tar.gz"},
-			true,
-		},
-		{
-			"ubuntu_desktop_24.04.3_amd64_20240418-0.iso",
-			Artifact{"ubuntu", "desktop", "24.04.3", "amd64", "20240418", ".iso"},
+			"ubuntu_desktop_24.04.3_amd64.iso.manifest",
+			Artifact{"ubuntu", "desktop", "24.04.3", "amd64", ".iso.manifest"},
 			true,
 		},
 		{"", Artifact{}, false},
@@ -171,17 +166,16 @@ func TestParseArtifact(t *testing.T) {
 		{"linux", Artifact{}, false},
 		{"amd64/linux", Artifact{}, false},
 		{"24.04/ubuntu", Artifact{}, false},
-		{"ubuntu_desktop_24.04.3_amd64.iso", Artifact{}, false},            // no build date
-		{"ubuntu_desktop_amd64_20240418.iso", Artifact{}, false},           // no version
-		{"ubuntu_desktop_24.04.3_20240418.iso", Artifact{}, false},         // no architecture
-		{"ubuntu_desktop_24.04.3_amd64_2024041.iso", Artifact{}, false},    // truncated date
-		{"ubuntu_desktop_24.04.3_amd64_20240418-x.iso", Artifact{}, false}, // bad build counter
-		{"ubuntu_desktop_24.04.3_arm64+_20240418.iso", Artifact{}, false},  // empty arch variant
-		{"ubuntu_desktop_24.04.3_AMD64_20240418.iso", Artifact{}, false},
-		{"ubuntu_desktop_24.04.3_64_20240418.iso", Artifact{}, false},
-		{"ubuntu_desktop_24.04.3_mips64el_20240418.iso", Artifact{}, false},
-		{"ubuntu_desktop_24.04.3_notanarch_20240418.iso", Artifact{}, false},
-		{"ubuntu_extra_desktop_24.04.3_amd64_20240418.iso", Artifact{}, false},
+		{"ubuntu_desktop_amd64.iso", Artifact{}, false},                  // no version
+		{"ubuntu_desktop_24.04.3.iso", Artifact{}, false},                // no architecture
+		{"ubuntu_desktop_24.04.3_amd64_20240418.iso", Artifact{}, false}, // old build-ID name
+		{"ubuntu_desktop_24.04.3_arm64+.iso", Artifact{}, false},         // empty arch variant
+		{"ubuntu_desktop_24.04.3_amd64foo.iso", Artifact{}, false},       // malformed extension
+		{"ubuntu_desktop_24.04.3_AMD64.iso", Artifact{}, false},
+		{"ubuntu_desktop_24.04.3_64.iso", Artifact{}, false},
+		{"ubuntu_desktop_24.04.3_mips64el.iso", Artifact{}, false},
+		{"ubuntu_desktop_24.04.3_notanarch.iso", Artifact{}, false},
+		{"ubuntu_extra_desktop_24.04.3_amd64.iso", Artifact{}, false},
 	}
 	for _, tc := range cases {
 		got, ok := ParseArtifact(tc.path)
@@ -199,14 +193,15 @@ func TestParseSerial(t *testing.T) {
 		ok    bool
 	}{
 		{"20240418", "20240418", 0, true},
-		{"20240418-1", "20240418-1", 1, true},
-		{"20240418.1", "20240418-1", 1, true},
-		{"20240418-0", "20240418", 0, true},
+		{"20240418.1", "20240418.1", 1, true},
+		{"20240418.0", "20240418", 0, true},
 		{"20240230", "", 0, false}, // not a calendar date
 		{"2024041", "", 0, false},
-		{"20240418-", "", 0, false},
-		{"20240418-x", "", 0, false},
-		{"20240418-1-2", "", 0, false},
+		{"20240418-1", "", 0, false}, // hyphenated spelling is not accepted
+		{"20240418-0", "", 0, false},
+		{"20240418.", "", 0, false},
+		{"20240418.x", "", 0, false},
+		{"20240418.1.2", "", 0, false},
 		{"", "", 0, false},
 	}
 	for _, tc := range cases {
@@ -246,8 +241,8 @@ func TestSerialCompare(t *testing.T) {
 	}{
 		{"20240418", "20240418", 0},
 		{"20240418", "20240419", -1},
-		{"20240418-1", "20240418", 1},
-		{"20240418-1", "20240418-2", -1},
+		{"20240418.1", "20240418", 1},
+		{"20240418.1", "20240418.2", -1},
 	}
 	for _, tc := range cases {
 		if got := mustSerial(tc.a).Compare(mustSerial(tc.b)); got != tc.want {
@@ -261,27 +256,27 @@ func TestParseArchitecture(t *testing.T) {
 		path string
 		want string
 	}{
-		{"ubuntu_desktop_24.04.3_amd64_20240418.iso", "amd64"},
-		{"ubuntu_desktop_24.04.3_arm64_20240418.iso.sha256", "arm64"},
-		{"ubuntu_desktop_24.04.3_armhf_20240418.iso", "armhf"},
-		{"ubuntu_desktop_24.04.3_i386_20240418.iso", "i386"},
-		{"ubuntu-base_14.04.5_powerpc_20160421.tar.gz", "powerpc"},
-		{"ubuntu_desktop_26.10_amd64v3_20261018.iso", "amd64v3"},
-		{"ubuntu_desktop_24.04.3_ppc64el_20240418.iso.sha256.gpg", "ppc64el"},
-		{"ubuntu_desktop_24.04.3_riscv64_20240418.iso", "riscv64"},
-		{"ubuntu_desktop_24.04.3_s390x_20240418.iso", "s390x"},
-		{"ubuntu-base_24.04.3_arm64_20240418.tar.gz", "arm64"},
-		{"ubuntu-core_24_amd64_20240419.img.xz", "amd64"},
-		{"ubuntu-server_preinstalled_24.04_arm64_20240418.img.xz", "arm64"},
-		{"kubuntu_desktop_24.04.5_amd64_20240418.iso.zsync", "amd64"},
-		{"24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso", "amd64"},
-		{"ubuntu_netboot_24.04.5_arm64+largemem_20240418-1.tar.gz", "arm64+largemem"},
-		{"ubuntu_desktop_26.04_riscv64+unmatched_20260418.iso", "riscv64+unmatched"},
-		{"ubuntu_netbook_10.10_armel+dove_20101010.img", "armel+dove"},
-		{"ubuntu_server_6.06.1_sparc_20060810.iso", "sparc"},
-		{"ubuntu_mid_9.04_lpia_20090423.img", "lpia"},
-		{"ubuntu_alternate_7.10_hppa_20071018.iso", "hppa"},
-		{"ubuntu_server_8.04_ia64_20080424.iso", "ia64"},
+		{"ubuntu_desktop_24.04.3_amd64.iso", "amd64"},
+		{"ubuntu_desktop_24.04.3_arm64.iso.sha256", "arm64"},
+		{"ubuntu_desktop_24.04.3_armhf.iso", "armhf"},
+		{"ubuntu_desktop_24.04.3_i386.iso", "i386"},
+		{"ubuntu-base_14.04.5_powerpc.tar.gz", "powerpc"},
+		{"ubuntu_desktop_26.10_amd64v3.iso", "amd64v3"},
+		{"ubuntu_desktop_24.04.3_ppc64el.iso.sha256.gpg", "ppc64el"},
+		{"ubuntu_desktop_24.04.3_riscv64.iso", "riscv64"},
+		{"ubuntu_desktop_24.04.3_s390x.iso", "s390x"},
+		{"ubuntu-base_24.04.3_arm64.tar.gz", "arm64"},
+		{"ubuntu-core_24_amd64.img.xz", "amd64"},
+		{"ubuntu-server_preinstalled_24.04_arm64.img.xz", "arm64"},
+		{"kubuntu_desktop_24.04.5_amd64.iso.zsync", "amd64"},
+		{"24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso", "amd64"},
+		{"ubuntu_netboot_24.04.5_arm64+largemem.tar.gz", "arm64+largemem"},
+		{"ubuntu_desktop_26.04_riscv64+unmatched.iso", "riscv64+unmatched"},
+		{"ubuntu_netbook_10.10_armel+dove.img", "armel+dove"},
+		{"ubuntu_server_6.06.1_sparc.iso", "sparc"},
+		{"ubuntu_mid_9.04_lpia.img", "lpia"},
+		{"ubuntu_alternate_7.10_hppa.iso", "hppa"},
+		{"ubuntu_server_8.04_ia64.iso", "ia64"},
 	}
 	for _, tc := range good {
 		got, ok := ParseArchitecture(tc.path)
@@ -297,13 +292,12 @@ func TestParseArchitecture(t *testing.T) {
 		"linux",
 		"amd64/linux",
 		"24.04/ubuntu",
-		"ubuntu_desktop_24.04.3_amd64.iso",    // no build date
-		"ubuntu_desktop_24.04.3_20240418.iso", // no architecture
-		"ubuntu_desktop_24.04.3_amd64_2024041.iso", // truncated date
-		"ubuntu_desktop_24.04.3_AMD64_20240418.iso",
-		"ubuntu_desktop_24.04.3_64_20240418.iso",
-		"ubuntu_desktop_24.04.3_mips64el_20240418.iso",
-		"ubuntu_desktop_24.04.3_notanarch_20240418.iso",
+		"ubuntu_desktop_24.04.3.iso", // no architecture
+		"ubuntu_desktop_24.04.3_amd64_20240418.iso", // old build-ID name
+		"ubuntu_desktop_24.04.3_AMD64.iso",
+		"ubuntu_desktop_24.04.3_64.iso",
+		"ubuntu_desktop_24.04.3_mips64el.iso",
+		"ubuntu_desktop_24.04.3_notanarch.iso",
 	}
 	for _, path := range bad {
 		if got, ok := ParseArchitecture(path); ok {
@@ -346,15 +340,15 @@ func TestParse(t *testing.T) {
 		path       string
 		ok         bool
 	}{
-		{"noble", "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso", "24.04.3", "ubuntu", "ubuntu", "desktop", "24.04.3", "amd64", "ubuntu_desktop_24.04.3_amd64_20240418.iso", true},
-		{"noble", "24.04.3/ubuntu/ubuntu_desktop_24.04.3_arm64_20240418.iso.sha256", "24.04.3", "ubuntu", "ubuntu", "desktop", "24.04.3", "arm64", "ubuntu_desktop_24.04.3_arm64_20240418.iso.sha256", true},
-		{"noble", "24.04/ubuntu-wsl/ubuntu-wsl_24.04_amd64_20240418.wsl", "24.04", "ubuntu-wsl", "ubuntu-wsl", "", "24.04", "amd64", "ubuntu-wsl_24.04_amd64_20240418.wsl", true},
-		{"noble", "24.04/ubuntu-server/ubuntu-server_live_24.04_amd64_20240418.iso", "24.04", "ubuntu-server", "ubuntu-server", "live", "24.04", "amd64", "ubuntu-server_live_24.04_amd64_20240418.iso", true},
+		{"noble", "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso", "24.04.3", "ubuntu", "ubuntu", "desktop", "24.04.3", "amd64", "ubuntu_desktop_24.04.3_amd64.iso", true},
+		{"noble", "24.04.3/ubuntu/ubuntu_desktop_24.04.3_arm64.iso.sha256", "24.04.3", "ubuntu", "ubuntu", "desktop", "24.04.3", "arm64", "ubuntu_desktop_24.04.3_arm64.iso.sha256", true},
+		{"noble", "24.04/ubuntu-wsl/ubuntu-wsl_24.04_amd64.wsl", "24.04", "ubuntu-wsl", "ubuntu-wsl", "", "24.04", "amd64", "ubuntu-wsl_24.04_amd64.wsl", true},
+		{"noble", "24.04/ubuntu-server/ubuntu-server_live_24.04_amd64.iso", "24.04", "ubuntu-server", "ubuntu-server", "live", "24.04", "amd64", "ubuntu-server_live_24.04_amd64.iso", true},
 		{"noble", "24.04/ubuntu/SHA256SUMS", "24.04", "ubuntu", "", "", "", "", "SHA256SUMS", true},
-		{"noble", "24.04-beta/ubuntu/ubuntu_desktop_24.04-beta_amd64_20240322.iso", "24.04-beta", "ubuntu", "ubuntu", "desktop", "24.04-beta", "amd64", "ubuntu_desktop_24.04-beta_amd64_20240322.iso", true},
-		{"resolute", "26.04.1/ubuntu/ubuntu_desktop_26.04.1_amd64_20260418.iso", "26.04.1", "ubuntu", "ubuntu", "desktop", "26.04.1", "amd64", "ubuntu_desktop_26.04.1_amd64_20260418.iso", true},
-		{"resolute", "26.04/ubuntu-base/ubuntu-base_26.04_arm64_20260418.tar.gz", "26.04", "ubuntu-base", "ubuntu-base", "", "26.04", "arm64", "ubuntu-base_26.04_arm64_20260418.tar.gz", true},
-		{"stonking", "26.10/ubuntu/ubuntu_desktop_26.10_amd64_20260418.iso", "26.10", "ubuntu", "ubuntu", "desktop", "26.10", "amd64", "ubuntu_desktop_26.10_amd64_20260418.iso", true},
+		{"noble", "24.04-beta/ubuntu/ubuntu_desktop_24.04-beta_amd64.iso", "24.04-beta", "ubuntu", "ubuntu", "desktop", "24.04-beta", "amd64", "ubuntu_desktop_24.04-beta_amd64.iso", true},
+		{"resolute", "26.04.1/ubuntu/ubuntu_desktop_26.04.1_amd64.iso", "26.04.1", "ubuntu", "ubuntu", "desktop", "26.04.1", "amd64", "ubuntu_desktop_26.04.1_amd64.iso", true},
+		{"resolute", "26.04/ubuntu-base/ubuntu-base_26.04_arm64.tar.gz", "26.04", "ubuntu-base", "ubuntu-base", "", "26.04", "arm64", "ubuntu-base_26.04_arm64.tar.gz", true},
+		{"stonking", "26.10/ubuntu/ubuntu_desktop_26.10_amd64.iso", "26.10", "ubuntu", "ubuntu", "desktop", "26.10", "amd64", "ubuntu_desktop_26.10_amd64.iso", true},
 		{"noble", "HEADER.html", "", "", "", "", "", "", "", false},
 		{"noble", "", "", "", "", "", "", "", "", false},
 		{"noble", "24.04", "", "", "", "", "", "", "", false},
@@ -376,11 +370,11 @@ func TestParse(t *testing.T) {
 }
 
 func TestObjectSeries(t *testing.T) {
-	versioned, _ := Parse("noble", "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso")
+	versioned, _ := Parse("noble", "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso")
 	if s, ok := versioned.Series(); !ok || s != (Series{24, 4}) {
 		t.Errorf("versioned.Series() = %v, %v; want {24 4}, true", s, ok)
 	}
-	milestone, _ := Parse("noble", "24.04-beta/ubuntu/ubuntu_desktop_24.04-beta_amd64_20240322.iso")
+	milestone, _ := Parse("noble", "24.04-beta/ubuntu/ubuntu_desktop_24.04-beta_amd64.iso")
 	if s, ok := milestone.Series(); ok {
 		t.Errorf("milestone.Series() = %v, true; want false", s)
 	}

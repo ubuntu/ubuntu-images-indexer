@@ -138,19 +138,19 @@ func TestSubdirListing(t *testing.T) {
 func TestLatestRedirect(t *testing.T) {
 	st := fakeStorage{objects: map[string][]storage.Object{
 		"noble": {
-			{Name: "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso", Size: 10},
-			{Name: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso.sha256", Size: 10},
-			{Name: "24.04.5/kubuntu/kubuntu_desktop_24.04.5_amd64_20240418.iso", Size: 10},
+			{Name: "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso", Size: 10},
+			{Name: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.sha256", Size: 10},
+			{Name: "24.04.5/kubuntu/kubuntu_desktop_24.04.5_amd64.iso", Size: 10},
 		},
 	}}
 	s := newServer(t, st, nil)
 
 	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/noble/latest/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso.sha256", nil))
+	s.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/noble/latest/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.sha256", nil))
 	if rec.Code != http.StatusFound {
 		t.Fatalf("file status = %d, want 302", rec.Code)
 	}
-	if loc := rec.Header().Get("Location"); loc != "https://store/noble/24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso.sha256" {
+	if loc := rec.Header().Get("Location"); loc != "https://store/noble/24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.sha256" {
 		t.Errorf("file Location = %q", loc)
 	}
 
@@ -161,7 +161,7 @@ func TestLatestRedirect(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("dir status = %d, want 200", rec.Code)
 	}
-	if body := rec.Body.String(); !strings.Contains(body, "ubuntu_desktop_24.04.5_amd64_20240418.iso.sha256") {
+	if body := rec.Body.String(); !strings.Contains(body, "ubuntu_desktop_24.04.5_amd64.iso.sha256") {
 		t.Errorf("latest directory listing missing newest artifact: %s", body)
 	}
 
@@ -172,7 +172,7 @@ func TestLatestRedirect(t *testing.T) {
 	if rec.Code != http.StatusFound {
 		t.Fatalf("stable file status = %d, want 302", rec.Code)
 	}
-	if loc := rec.Header().Get("Location"); loc != "https://store/noble/24.04.5/kubuntu/kubuntu_desktop_24.04.5_amd64_20240418.iso" {
+	if loc := rec.Header().Get("Location"); loc != "https://store/noble/24.04.5/kubuntu/kubuntu_desktop_24.04.5_amd64.iso" {
 		t.Errorf("stable file Location = %q", loc)
 	}
 
@@ -214,7 +214,7 @@ func TestNotFound(t *testing.T) {
 // the legacy tree and that object requests redirect to the canonical object.
 func TestLegacyHostLayout(t *testing.T) {
 	st := fakeStorage{objects: map[string][]storage.Object{
-		"noble": {{Name: "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso", Size: 10}},
+		"noble": {{Name: "24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso", Size: 10}},
 	}}
 	layouts := map[string]vfs.Layout{"cdimage.ubuntu.com": vfs.LayoutCDImage}
 	s := newServer(t, st, layouts)
@@ -227,7 +227,7 @@ func TestLegacyHostLayout(t *testing.T) {
 	if rec.Code != http.StatusFound {
 		t.Fatalf("status = %d, want 302", rec.Code)
 	}
-	if loc := rec.Header().Get("Location"); loc != "https://store/noble/24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64_20240418.iso" {
+	if loc := rec.Header().Get("Location"); loc != "https://store/noble/24.04.3/ubuntu/ubuntu_desktop_24.04.3_amd64.iso" {
 		t.Errorf("Location = %q", loc)
 	}
 

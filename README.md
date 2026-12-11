@@ -78,10 +78,12 @@ objects with `rclone` over the S3 API. Large images are sent as native S3
 multipart uploads instead of separate segment objects. ubimi itself stays
 read-only and continues to serve the canonical tree through its layouts.
 
-The sync is add-only: it never deletes or updates an existing canonical object.
-A second run is therefore idempotent, and a rebuilt image with a new serial
-becomes a new object while the old one is kept. The vfs serves the newest release
-and serial on every shared legacy path.
+Artifact names carry no build ID: the canonical name is
+`{release}/{product}/{project}[_{subproject}]_{version}_{arch}{ext}`, and the
+build ID is recorded in the generated metadata companion. The sync is add-only:
+it never deletes or updates an existing canonical object. A second run is
+therefore idempotent, and once a canonical identity exists the first build
+written for it is kept until the store is cleaned.
 
 Artifacts are staged in `work_dir` only while they are in flight: each source is
 downloaded, uploaded, and removed from the staging directory, with at most
@@ -179,9 +181,9 @@ separately so routine runs stay small:
 
 Every image artifact is mirrored with a generated
 `<image_full_name_with_extension>.metadata.json` companion next to it. The
-file records the image name, project, optional subproject, build date (the
-source's last-modified time), series, full architecture, version and tags. The
-tags say whether the image is `canonical` or `community`, and whether it is
+file records the image name, project, optional subproject, build ID, build date
+(the source's last-modified time), series, full architecture, version and tags.
+The tags say whether the image is `canonical` or `community`, and whether it is
 `supported`, a `concept`, `beta` or `snapshot`. A series past its date in
 `/usr/share/distro-info/ubuntu.csv` additionally gets `end-of-life`, without
 replacing the other tags. Like every other canonical object it is added once
@@ -329,8 +331,8 @@ way products that lag the series' newest overall release still have a working
 latest path.
 
 Inside `latest`, every artifact also appears under a codename-based name with
-the point release and build date removed: for example,
-`kubuntu_desktop_24.04.5_amd64_20240418.iso` is also available as
+the point release removed: for example,
+`kubuntu_desktop_24.04.5_amd64.iso` is also available as
 `kubuntu_desktop_noble_amd64.iso`. These aliases exist only in the virtual
 latest folder, never in the real version directories. That gives a stable path
 to the newest image:

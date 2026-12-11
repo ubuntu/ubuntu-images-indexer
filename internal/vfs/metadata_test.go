@@ -9,7 +9,7 @@ import (
 )
 
 func TestIsEndOfLife(t *testing.T) {
-	const image = "24.04.6/ubuntu/ubuntu_desktop_24.04.6_amd64_20240418.iso"
+	const image = "24.04.6/ubuntu/ubuntu_desktop_24.04.6_amd64.iso"
 
 	cases := map[string]struct {
 		metadata string
@@ -64,7 +64,7 @@ func TestIsEndOfLife(t *testing.T) {
 // TestIsEndOfLifeReadsNewMetadata checks that a metadata companion appearing
 // in a later index snapshot is read when the image is first discovered with it.
 func TestIsEndOfLifeReadsNewMetadata(t *testing.T) {
-	const image = "24.04.6/ubuntu/ubuntu_desktop_24.04.6_amd64_20240418.iso"
+	const image = "24.04.6/ubuntu/ubuntu_desktop_24.04.6_amd64.iso"
 
 	st := fakeStorage{
 		objects: map[string][]storage.Object{"noble": {{Name: image}}},

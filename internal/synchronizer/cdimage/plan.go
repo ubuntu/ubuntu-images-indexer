@@ -9,8 +9,9 @@ import (
 )
 
 // Plan translates a selected source inventory into canonical targets. serials
-// must carry the resolved serial for every primary artifact source key;
-// companions and checksum duplicates inherit it. Files that cannot be
+// must carry the resolved build ID for every primary artifact source key; it
+// becomes the image metadata's build_id, and companions and checksum duplicates
+// inherit it. Files that cannot be
 // translated are reported as issues and skipped so one bad name does not hide
 // the rest of the plan.
 func (t *Translator) Plan(files []SourceFile, serials map[string]images.Serial) ([]Target, []error) {

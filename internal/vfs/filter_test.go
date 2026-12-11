@@ -17,9 +17,9 @@ import (
 )
 
 const (
-	filterEOL       = "24.04.6/ubuntu/ubuntu_desktop_24.04.6_amd64_20240418.iso"
-	filterSupported = "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso"
-	filterNoMeta    = "24.04.4/kubuntu/kubuntu_desktop_24.04.4_amd64_20240418.iso"
+	filterEOL       = "24.04.6/ubuntu/ubuntu_desktop_24.04.6_amd64.iso"
+	filterSupported = "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso"
+	filterNoMeta    = "24.04.4/kubuntu/kubuntu_desktop_24.04.4_amd64.iso"
 )
 
 func filterTestStorage() fakeStorage {
@@ -76,7 +76,7 @@ func TestViewFilterEOL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadDir supported: %v", err)
 	}
-	if !slices.Contains(names(entries), "ubuntu_desktop_24.04.5_amd64_20240418.iso") {
+	if !slices.Contains(names(entries), "ubuntu_desktop_24.04.5_amd64.iso") {
 		t.Errorf("supported listing lost its image: %v", names(entries))
 	}
 	if entries, err := fs.ReadDir(supported, dir); err != nil {
@@ -104,10 +104,10 @@ func TestViewFilterEOL(t *testing.T) {
 		t.Fatalf("ReadDir archived eol: %v", err)
 	}
 	got := names(entries)
-	if !slices.Contains(got, "ubuntu_desktop_24.04.6_amd64_20240418.iso") {
+	if !slices.Contains(got, "ubuntu_desktop_24.04.6_amd64.iso") {
 		t.Errorf("archive listing lost its end-of-life image: %v", got)
 	}
-	if !slices.Contains(got, "ubuntu_desktop_24.04.6_amd64_20240418.iso.sha256") {
+	if !slices.Contains(got, "ubuntu_desktop_24.04.6_amd64.iso.sha256") {
 		t.Errorf("archive listing lost the end-of-life checksum: %v", got)
 	}
 	if entries, err := fs.ReadDir(archived, "noble/24.04.5/ubuntu"); err != nil {
@@ -204,7 +204,7 @@ func TestRsyncDaemonServesFilteredFS(t *testing.T) {
 	}{
 		{
 			module: "supported", dir: "noble/24.04.5/ubuntu/",
-			want: []string{"ubuntu_desktop_24.04.5_amd64_20240418.iso"},
+			want: []string{"ubuntu_desktop_24.04.5_amd64.iso"},
 		},
 		{
 			module: "supported", dir: "noble/",
@@ -213,8 +213,8 @@ func TestRsyncDaemonServesFilteredFS(t *testing.T) {
 		{
 			module: "archived", dir: "noble/24.04.6/ubuntu/",
 			want: []string{
-				"ubuntu_desktop_24.04.6_amd64_20240418.iso",
-				"ubuntu_desktop_24.04.6_amd64_20240418.iso.sha256",
+				"ubuntu_desktop_24.04.6_amd64.iso",
+				"ubuntu_desktop_24.04.6_amd64.iso.sha256",
 			},
 		},
 		{

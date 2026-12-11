@@ -3,11 +3,11 @@
 // series codename) and names each object {release}/{product}/{path}, where
 // release is a versioned release such as 24.04.3 or a named milestone such as
 // "24.04-beta". Artifact file names are made of underscore-separated fields
-// ({project}[_{subproject}]_{version}_{arch}_{serial}{ext}), so the project,
-// optional subproject, architecture and build serial are part of the parsed
-// model. This package parses those names into a semantic model so callers can
-// reason about series, point releases, products, artifacts and architectures
-// instead of raw strings.
+// ({project}[_{subproject}]_{version}_{arch}{ext}), so the project, optional
+// subproject, architecture and extension are part of the parsed model. This
+// package parses those names into a semantic model so callers can reason about
+// series, point releases, products, artifacts and architectures instead of raw
+// strings.
 //
 // Nothing here is configured or hard-coded per series: the model only encodes
 // the grammar of Ubuntu versions and object names, and every fact about a
@@ -144,25 +144,20 @@ func (r Release) Series() (Series, bool) {
 // Artifact is the parsed name of an artifact file. Canonical artifact names
 // are underscore-separated fields:
 //
-//	{project}[_{subproject}]_{version}_{arch}_{serial}{ext}
+//	{project}[_{subproject}]_{version}_{arch}{ext}
 //
 // Project names may contain hyphens. The optional subproject is empty when the
 // name has no second project field. Version keeps the spelling from the file
-// (24.04.3, 24 or 24.04-beta), Date is the serial in canonical spelling
-// (YYYYMMDD or YYYYMMDD-X), and Extension keeps every suffix after the build
-// date together with its leading dots (.iso, .tar.gz, .iso.sha256.gpg).
+// (24.04.3, 24 or 24.04-beta), and Extension keeps every suffix after the
+// architecture together with its leading dots (.iso, .tar.gz,
+// .iso.sha256.gpg). The build ID is not part of the name; it lives in the
+// image's metadata companion.
 type Artifact struct {
 	Project      string
 	Subproject   string // optional
 	Version      string
 	Architecture string
-	Date         string
 	Extension    string
-}
-
-// Serial parses the artifact's build date and optional build counter.
-func (a Artifact) Serial() (Serial, bool) {
-	return ParseSerial(a.Date)
 }
 
 // Object is a canonical object name parsed into its semantic parts. The name
@@ -194,41 +189,31 @@ func Parse(container, name string) (Object, bool) {
 	return Object{Container: container, Release: rel, Product: product, Artifact: artifact, Path: path}, true
 }
 
-// ParseArtifact parses the project, optional subproject, version, architecture,
-// build date and extension from an artifact path. It reports false for names
-// that do not follow the canonical shape, such as shared metadata files
-// (SHA256SUMS) or a bare directory path.
+// ParseArtifact parses the project, optional subproject, version, architecture
+// and extension from an artifact path. It reports false for names that do not
+// follow the canonical shape, such as shared metadata files (SHA256SUMS) or a
+// bare directory path.
 func ParseArtifact(path string) (Artifact, bool) {
 	name := path
 	if i := strings.LastIndexByte(name, '/'); i >= 0 {
 		name = name[i+1:]
 	}
 	fields := strings.Split(name, "_")
-	if len(fields) < 4 {
+	if len(fields) < 3 {
 		return Artifact{}, false
 	}
 
-	dateExt := fields[len(fields)-1]
-	date, ext, _ := strings.Cut(dateExt, ".")
-	serial, ok := ParseSerial(date)
-	if !ok {
+	arch, ext, ok := CutArchitecture(fields[len(fields)-1])
+	if !ok || (ext != "" && !strings.HasPrefix(ext, ".")) {
 		return Artifact{}, false
-	}
-	date = serial.String()
-	if ext != "" {
-		ext = "." + ext
 	}
 
-	arch := fields[len(fields)-2]
-	if !validArchitecture(arch) {
-		return Artifact{}, false
-	}
-	version := fields[len(fields)-3]
+	version := fields[len(fields)-2]
 	if !validArtifactVersion(version) {
 		return Artifact{}, false
 	}
 
-	prefix := fields[:len(fields)-3]
+	prefix := fields[:len(fields)-2]
 	if len(prefix) < 1 || len(prefix) > 2 || prefix[0] == "" {
 		return Artifact{}, false
 	}
@@ -245,7 +230,6 @@ func ParseArtifact(path string) (Artifact, bool) {
 		Subproject:   subproject,
 		Version:      version,
 		Architecture: arch,
-		Date:         date,
 		Extension:    ext,
 	}, true
 }
@@ -332,16 +316,6 @@ func CutArchitecture(s string) (arch, rest string, ok bool) {
 
 func isArchVariantChar(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'
-}
-
-// validArchitecture reports whether s is exactly one of the architecture
-// identifiers Ubuntu builds and publishes images for, optionally followed by a
-// +variant suffix as used by some cdimage builds (arm64+largemem,
-// riscv64+unmatched). i386 is included because older releases still carry
-// 32-bit images, even though it is now only a partial port.
-func validArchitecture(s string) bool {
-	_, rest, ok := CutArchitecture(s)
-	return ok && rest == ""
 }
 
 // Series returns the object's series, reporting false for an object whose

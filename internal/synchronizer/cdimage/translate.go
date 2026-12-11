@@ -340,14 +340,15 @@ type candidate struct {
 	primary      bool // an image artifact, not a companion
 }
 
-// object returns the canonical object name for a serial:
-// {release}/{product}/{project}[_{subproject}]_{version}_{arch}_{serial}{ext}.
-func (c candidate) object(serial images.Serial) string {
+// object returns the canonical object name:
+// {release}/{product}/{project}[_{subproject}]_{version}_{arch}{ext}. The
+// build ID is not part of the name; it is recorded in the metadata companion.
+func (c candidate) object() string {
 	parts := []string{c.Project}
 	if c.Subproject != "" {
 		parts = append(parts, c.Subproject)
 	}
-	parts = append(parts, c.Version, c.Architecture, serial.String())
+	parts = append(parts, c.Version, c.Architecture)
 	return c.Release + "/" + c.Product + "/" + strings.Join(parts, "_") + c.Extension
 }
 
@@ -368,7 +369,7 @@ func (c candidate) identity() string {
 func (c candidate) target(serial images.Serial) Target {
 	return Target{
 		Container:  c.Container,
-		Object:     c.object(serial),
+		Object:     c.object(),
 		Source:     c.Source,
 		SourceName: c.SourceName,
 		Layout:     c.Layout,

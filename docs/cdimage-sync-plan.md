@@ -110,16 +110,16 @@ Examples:
 
 ```text
 ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso
-→ noble/24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso
+→ noble/24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso
 
 kubuntu/releases/24.04/release/kubuntu-24.04.5-desktop-amd64.iso
-→ noble/24.04.5/kubuntu/kubuntu_desktop_24.04.5_amd64_20260423-1.iso
+→ noble/24.04.5/kubuntu/kubuntu_desktop_24.04.5_amd64.iso
 
 ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz
-→ noble/24.04.5/ubuntu-base/ubuntu-base_24.04.5_amd64_20260423-1.tar.gz
+→ noble/24.04.5/ubuntu-base/ubuntu-base_24.04.5_amd64.tar.gz
 
 ubuntu/releases/24.04/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz
-→ noble/24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem_20260423-1.tar.gz
+→ noble/24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem.tar.gz
 ```
 
 The last example is a netboot tarball. It is stored as an ordinary artifact. It is
@@ -186,7 +186,7 @@ Example:
 
 ```text
 ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz
-→ noble/24.04/ubuntu-core/ubuntu-core_24_amd64_20261015-1.img.xz
+→ noble/24.04/ubuntu-core/ubuntu-core_24_amd64.img.xz
 ```
 
 The canonical release is the series (`24.04`), not the artifact version (`24`).
@@ -240,7 +240,7 @@ source `SHA256SUMS` is parsed only for validation; it is never split or rewritte
 ### Companion files
 
 Regular files in the release directory accompany a primary image and reuse its
-serial. The source tree uses two naming styles:
+build ID in the metadata. The source tree uses two naming styles:
 
 - appended: the companion name ends with the primary extension, as in
   `ubuntu-24.04.5-desktop-amd64.iso.zsync` and
@@ -252,15 +252,14 @@ serial. The source tree uses two naming styles:
   with the same stem in the same directory.
 
 Their canonical name always appends the companion extension to the image's
-full name with its extension, and keeps the serial of the artifact they
-accompany. Examples:
+full name with its extension. Examples:
 
 ```text
 ubuntu-24.04.5-desktop-amd64.iso.zsync
-→ ubuntu_desktop_24.04.5_amd64_<serial>.iso.zsync
+→ ubuntu_desktop_24.04.5_amd64.iso.zsync
 
 ubuntu-24.04.5-desktop-amd64.manifest
-→ ubuntu_desktop_24.04.5_amd64_<serial>.iso.manifest
+→ ubuntu_desktop_24.04.5_amd64.iso.manifest
 ```
 
 ## Serial rules
@@ -276,23 +275,15 @@ type Serial struct {
 }
 ```
 
-Canonical spelling:
-
-```text
-YYYYMMDD
-YYYYMMDD-X
-```
-
-Legacy/source spelling:
+Source and metadata spelling:
 
 ```text
 YYYYMMDD
 YYYYMMDD.X
 ```
 
-The source `.disk/info` and mtime fallback use the dot form; the canonical object
-uses the hyphen form. The parser accepts both and `String()` emits the canonical
-form.
+The source `.disk/info`, the mtime fallback and the metadata companion all use
+the dotted form. The serial is not part of the canonical object name.
 
 ### ISO serials
 
@@ -310,31 +301,28 @@ Ubuntu 26.04 "Resolute Raccoon" Release arm64 (20260423.1)
 ubuntu-mini-iso 24.04 LTS "Noble Numbat" - amd64 (20260908)
 ```
 
-The canonical serial is `20260423-1`.
+The metadata `build_id` is `20260423.1`.
 
 ### Non-ISO serials
 
 For non-ISO images (`.img.xz`, `.wsl`, `.tar.gz`, etc.), use the source file's
 mtime date as the serial date. If multiple builds of the same artifact identity
 occur on the same day, sort by mtime ascending and assign the first build no
-suffix, then `.1`, `.2`, etc. The canonical serial replaces the dot with a
-hyphen.
+suffix, then `.1`, `.2`, etc. The metadata `build_id` uses the dot form.
 
-Companion files reuse the serial of the artifact they accompany. Checksum
-duplicates reuse the artifact's serial.
+Companion files reuse the serial of the artifact they accompany internally.
+Checksum duplicates reuse the artifact's serial.
 
 ### Parser changes
 
-`internal/images.ParseArtifact` currently expects exactly 8 digits in the date
-field and splits the extension at the first dot. It must accept:
+`internal/images.ParseArtifact` expects the canonical artifact name:
 
 ```text
-YYYYMMDD
-YYYYMMDD-X
+{project}[_{subproject}]_{version}_{arch}{ext}
 ```
 
-and keep the extension split correct. The canonical artifact name is still
-underscore-separated; the serial's `-X` is inside the date field.
+The build ID is not parsed from the name. The extension begins at the first dot
+after the architecture.
 
 `validArchitecture` currently accepts only base names. It must accept the source
 variants used by cdimage, such as:
@@ -400,8 +388,8 @@ The translator should:
 5. select the canonical container from the source codename or the catalog;
 6. select the canonical release from the artifact version, except core where it is
    the series;
-7. attach the serial from the metadata;
-8. build the canonical object name;
+7. keep the serial for the image metadata;
+8. build the canonical object name without the serial;
 9. return one or more targets for checksum duplication.
 
 The translator must be tested against the forward projection: for every canonical
@@ -429,20 +417,18 @@ ubuntu-<version>-wsl-<arch><ext>                 // wsl
 The existing daily branches are not used by the sync. Keep them only if old daily
 data must still be served.
 
-### 2. Serial-aware newest selection
+### 2. Release-aware newest selection
 
-The vfs currently chooses a projection when multiple canonical objects map to the
-same cdimage path. With add-only multiple builds per point release, it must compare
-release version and then serial, newest wins. This affects:
+The vfs chooses a projection when multiple canonical objects map to the same
+cdimage path. It compares release version, newest wins. This affects:
 
-- `View.ensureLocked`: choose the newest serial when a shared path is projected;
-- `addChecksumAliases`: choose the newest serial's checksum for the folder-level
+- `View.ensureLocked`: choose the newest release when a shared path is projected;
+- `addChecksumAliases`: choose the newest release's checksum for the folder-level
   `SHA256SUMS`/`SHA256SUMS.gpg`;
-- `latestOverlay`: choose the newest serial for each product in the `latest`
+- `latestOverlay`: choose the newest release for each product in the `latest`
   folder and its stable aliases.
 
-The release-level `latest` symlink can still point at the release version; the
-artifact selection inside that release must be serial-aware.
+The release-level `latest` symlink points at the release version.
 
 ### 3. Tests
 
@@ -454,8 +440,8 @@ Extend `internal/vfs/layout_test.go` and add translation tests covering:
 - netboot tarball as an ordinary artifact;
 - checksum duplication and synthetic folder-level aliases;
 - `+` architecture variants;
-- multiple serials of the same release, with newest-wins behaviour;
-- `latest` and checksum alias selection across serials;
+- multiple releases, with newest-wins behaviour;
+- `latest` and checksum alias selection across releases;
 - round-trip canonical → virtual → canonical.
 
 ## Storage changes
@@ -566,7 +552,7 @@ For each source file produce one or more `Target` records:
 - artifact target: container/object;
 - checksum targets: one `.sha256` and one `.sha256.gpg` per artifact in the
   directory;
-- companion target: same serial as the artifact.
+- companion target: same build ID as the artifact.
 
 The rsync inventory already contains one entry per file, so each source path
 produces its own target without a deduplication pass.
@@ -579,7 +565,7 @@ For every target:
 - optionally cross-check `index.Lookup(container, object)` and the vfs `View`.
 
 Do not use `View.Resolve` as the gate: it is lossy and cannot distinguish multiple
-serials of the same release.
+source shapes of the same object.
 
 ### 6. Download and upload
 
@@ -594,8 +580,8 @@ For each missing target:
 
 The staging directory only holds the files currently being uploaded, at most
 `concurrency` of them. ISOs are resolved and uploaded in the same pass rather
-than being downloaded ahead of the plan, because their serial (and therefore
-their canonical name) is only known after the bytes are staged.
+than being downloaded ahead of the plan, because their build ID is only known
+after the bytes are staged.
 
 For checksum targets, upload the same source bytes under each canonical artifact's
 `.sha256`/`.sha256.gpg` name. Do not split or rewrite the checksum file.
@@ -620,12 +606,11 @@ existing objects.
 - No updates.
 - If the canonical object exists, skip it.
 - Re-running the binary is idempotent.
-- A new build of the same point release gets a new serial and therefore a new
-  canonical object.
-- Rebuilding the same serial is ignored; the user must change the serial or
-  manually remove the object to force a replacement.
-- The vfs serial-aware selection ensures the newest build is served without
-  deleting older builds.
+- A new build of the same point release has the same canonical object name, so
+  the first build written is kept until the store is cleaned.
+- The build ID is recorded in the metadata companion, not in the object name.
+- The vfs release-aware selection serves the newest release without deleting
+  older releases.
 
 ## Testing
 
@@ -634,7 +619,7 @@ existing objects.
 - `internal/images`: serial parsing, canonical/legacy spelling, extension split,
   `+` architecture variants, artifact parsing.
 - `internal/vfs`: server/WSL released projection, netboot tarball projection,
-  core stable projection, checksum duplication, serial-aware newest selection,
+  core stable projection, checksum duplication, release-aware newest selection,
   round-trip canonical → virtual → canonical.
 - `internal/synchronizer/cdimage`: source path parsing, product mapping,
   server/WSL special case, core, netboot tarballs, companion files, checksum
@@ -654,27 +639,27 @@ existing objects.
   - core stable with dated/current;
   - netboot tarball with no expansion;
   - checksum duplication and synthetic folder-level checksums;
-  - multiple serials of the same release;
+  - multiple releases;
   - add-only rerun skips everything;
   - dry-run performs no downloads/uploads.
 
 ## Implementation milestones
 
 1. **Parser and serial support**
-   - `images.Serial`, `ParseArtifact` extension, `validArchitecture` variants.
+   - `images.Serial`, `ParseArtifact` extension and architecture variants.
    - Tests.
 
 2. **VFS contract**
    - server/WSL released projection;
    - netboot tarball as ordinary artifact;
-   - serial-aware newest selection;
-   - checksum/latest serial handling;
+   - release-aware newest selection;
+   - checksum/latest alias handling;
    - round-trip tests.
 
 3. **Translator**
    - pure source-path → canonical-target translation;
    - server/WSL, core, netboot tarballs, companions, checksums;
-   - serial from metadata;
+   - serial in the image metadata;
    - tests.
 
 4. **Source inventory**
@@ -730,7 +715,7 @@ The sync is a thin orchestrator around `rsync`, HTTP, `bsdtar`, and `swift uploa
 The vfs is used as the grammar and verification layer, not as a writable
 filesystem. The reverse translator is the new core; it reuses the vfs's forward
 rules and is guarded by round-trip tests. The vfs needs three targeted changes:
-server/WSL released projection, serial-aware newest selection, and broader
+server/WSL released projection, release-aware newest selection, and broader
 architecture validation. The sync is add-only, mirrors only released artifacts,
 stores netboot tarballs without expansion, and duplicates checksums per artifact so
 the existing synthetic folder-level checksum aliases keep working.

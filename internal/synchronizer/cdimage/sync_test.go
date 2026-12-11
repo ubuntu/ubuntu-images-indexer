@@ -218,11 +218,9 @@ func (e *testEnv) add(path, content string, mtime time.Time) {
 
 func (e *testEnv) seedCanonical() {
 	// Seed one object per series so the catalog can resolve version-keyed
-	// source directories. The old desktop build also exercises serial-aware
-	// newest-wins selection in the vfs.
-	e.seed("noble", "24.04/ubuntu/ubuntu_desktop_24.04_amd64_20240101.iso", "catalog noble")
-	e.seed("noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20250101.iso", "old desktop build")
-	e.seed("resolute", "26.04/ubuntu/ubuntu_desktop_26.04_amd64_20260101.iso", "catalog resolute")
+	// source directories.
+	e.seed("noble", "24.04/ubuntu/ubuntu_desktop_24.04_amd64.iso", "catalog noble")
+	e.seed("resolute", "26.04/ubuntu/ubuntu_desktop_26.04_amd64.iso", "catalog resolute")
 }
 
 func (e *testEnv) seed(container, object, content string) {
@@ -377,18 +375,18 @@ func TestSyncEndToEnd(t *testing.T) {
 
 	// Expected canonical objects exist in the fake store.
 	wantObjects := []struct{ container, object, content string }{
-		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso", desktop},
-		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.manifest", manifest},
-		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.list", listing},
-		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.sha256", sumsFor(map[string]string{
+		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso", desktop},
+		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.manifest", manifest},
+		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.list", listing},
+		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.sha256", sumsFor(map[string]string{
 			"ubuntu-24.04.5-desktop-amd64.iso":             desktop,
 			"ubuntu-24.04.5-desktop-amd64.manifest":        manifest,
 			"ubuntu-24.04.5-desktop-amd64.list":            listing,
 			"ubuntu-24.04.5-netboot-arm64+largemem.tar.gz": netboot,
 		})},
-		{"noble", "24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem_20260423.tar.gz", netboot},
-		{"resolute", "26.04/ubuntu-server/ubuntu-server_live_26.04_amd64_20260418.iso", server},
-		{"noble", "24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.img.xz", core},
+		{"noble", "24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem.tar.gz", netboot},
+		{"resolute", "26.04/ubuntu-server/ubuntu-server_live_26.04_amd64.iso", server},
+		{"noble", "24.04/ubuntu-core/ubuntu-core_24_amd64.img.xz", core},
 	}
 	for _, want := range wantObjects {
 		path := filepath.Join(env.store.root, want.container, filepath.FromSlash(want.object))
@@ -410,10 +408,11 @@ func TestSyncEndToEnd(t *testing.T) {
 		series    string
 		arch      string
 		version   string
+		buildID   string
 	}{
-		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso", stringPtr("desktop"), "24.04", "amd64", "24.04.5"},
-		{"resolute", "26.04/ubuntu-server/ubuntu-server_live_26.04_amd64_20260418.iso", stringPtr("live"), "26.04", "amd64", "26.04"},
-		{"noble", "24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.img.xz", nil, "24.04", "amd64", "24"},
+		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso", stringPtr("desktop"), "24.04", "amd64", "24.04.5", "20260423.1"},
+		{"resolute", "26.04/ubuntu-server/ubuntu-server_live_26.04_amd64.iso", stringPtr("live"), "26.04", "amd64", "26.04", "20260418"},
+		{"noble", "24.04/ubuntu-core/ubuntu-core_24_amd64.img.xz", nil, "24.04", "amd64", "24", "20261015"},
 	}
 	for _, tc := range metadataCases {
 		path := filepath.Join(env.store.root, tc.container, filepath.FromSlash(tc.object+".metadata.json"))
@@ -426,6 +425,7 @@ func TestSyncEndToEnd(t *testing.T) {
 			Name         string  `json:"name"`
 			Project      string  `json:"project"`
 			Subproject   *string `json:"subproject"`
+			BuildID      string  `json:"build_id"`
 			BuildDate    string  `json:"build_date"`
 			Series       string  `json:"series"`
 			Architecture string  `json:"architecture"`
@@ -435,7 +435,7 @@ func TestSyncEndToEnd(t *testing.T) {
 			t.Errorf("%s metadata is not valid JSON: %v", tc.object, err)
 			continue
 		}
-		if got.Name != baseName(tc.object) || got.Series != tc.series || got.Architecture != tc.arch || got.Version != tc.version {
+		if got.Name != baseName(tc.object) || got.Series != tc.series || got.Architecture != tc.arch || got.Version != tc.version || got.BuildID != tc.buildID {
 			t.Errorf("%s metadata = %+v", tc.object, got)
 		}
 		if tc.subproc == nil {
@@ -458,12 +458,12 @@ func TestSyncEndToEnd(t *testing.T) {
 	}
 	view := vfs.NewCatalog(idx).View(context.Background(), env.store, vfs.LayoutCDImage)
 	checks := []struct{ source, container, object string }{
-		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso"},
-		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.manifest", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.manifest"},
-		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.list", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.list"},
-		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz", "noble", "24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem_20260423.tar.gz"},
-		{"ubuntu/releases/26.04/release/ubuntu-26.04-live-server-amd64.iso", "resolute", "26.04/ubuntu-server/ubuntu-server_live_26.04_amd64_20260418.iso"},
-		{"ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz", "noble", "24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.img.xz"},
+		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso"},
+		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.manifest", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.manifest"},
+		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.list", "noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.list"},
+		{"ubuntu/releases/24.04/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz", "noble", "24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem.tar.gz"},
+		{"ubuntu/releases/26.04/release/ubuntu-26.04-live-server-amd64.iso", "resolute", "26.04/ubuntu-server/ubuntu-server_live_26.04_amd64.iso"},
+		{"ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz", "noble", "24.04/ubuntu-core/ubuntu-core_24_amd64.img.xz"},
 	}
 	for _, check := range checks {
 		container, object, ok := view.Resolve(check.source)
@@ -597,9 +597,9 @@ func TestSyncReleasesSource(t *testing.T) {
 	}
 
 	wantObjects := []struct{ container, object, content string }{
-		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso", desktop},
-		{"resolute", "26.04/ubuntu-server/ubuntu-server_live_26.04_amd64_20260418.iso", server},
-		{"resolute", "26.04/ubuntu-wsl/ubuntu-wsl_26.04_amd64_20260423.wsl", wsl},
+		{"noble", "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso", desktop},
+		{"resolute", "26.04/ubuntu-server/ubuntu-server_live_26.04_amd64.iso", server},
+		{"resolute", "26.04/ubuntu-wsl/ubuntu-wsl_26.04_amd64.wsl", wsl},
 	}
 	for _, want := range wantObjects {
 		path := filepath.Join(env.store.root, want.container, filepath.FromSlash(want.object))
@@ -701,9 +701,9 @@ func TestSyncMultiSourceDeduplicates(t *testing.T) {
 	}
 
 	objects := []string{
-		"14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64_20260423.iso",
-		"14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64_20260423.iso.metadata.json",
-		"14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64_20260423.iso.manifest",
+		"14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64.iso",
+		"14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64.iso.metadata.json",
+		"14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64.iso.manifest",
 	}
 	for _, object := range objects {
 		path := filepath.Join(env.store.root, "trusty", filepath.FromSlash(object))
@@ -772,7 +772,7 @@ func TestSyncISOWithoutDiskInfoUsesMTimeSerial(t *testing.T) {
 	if summary.Uploaded == 0 {
 		t.Fatalf("summary = %+v; want an upload", summary)
 	}
-	path := filepath.Join(env.store.root, "noble", "24.04.5", "ubuntu-server", "ubuntu-server_24.04.5_amd64_20260423.iso")
+	path := filepath.Join(env.store.root, "noble", "24.04.5", "ubuntu-server", "ubuntu-server_24.04.5_amd64.iso")
 	if b, err := os.ReadFile(path); err != nil || string(b) != "server image bytes" {
 		t.Errorf("fallback ISO object = %q, %v", b, err)
 	}
@@ -823,11 +823,11 @@ cp "$2" "$dst"
 		t.Errorf("summary = %+v; want the ISO failed and its metadata, companions and checksums skipped", summary)
 	}
 	for _, object := range []string{
-		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.metadata.json",
-		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.manifest",
-		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.list",
-		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.sha256",
-		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.sha256.gpg",
+		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.metadata.json",
+		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.manifest",
+		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.list",
+		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.sha256",
+		"24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso.sha256.gpg",
 	} {
 		path := filepath.Join(env.store.root, "noble", filepath.FromSlash(object))
 		if _, err := os.Stat(path); err == nil {
@@ -888,9 +888,9 @@ cp "$2" "$dst"
 		t.Errorf("summary = %+v; want the image failed and its metadata, companion and checksum skipped", summary)
 	}
 	for _, object := range []string{
-		"24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.img.xz.metadata.json",
-		"24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.img.xz.manifest",
-		"24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.img.xz.sha256",
+		"24.04/ubuntu-core/ubuntu-core_24_amd64.img.xz.metadata.json",
+		"24.04/ubuntu-core/ubuntu-core_24_amd64.img.xz.manifest",
+		"24.04/ubuntu-core/ubuntu-core_24_amd64.img.xz.sha256",
 	} {
 		path := filepath.Join(env.store.root, "noble", filepath.FromSlash(object))
 		if _, err := os.Stat(path); err == nil {
@@ -972,11 +972,11 @@ func TestSyncEmptyStore(t *testing.T) {
 	if summary.Uploaded == 0 || summary.Failed != 0 {
 		t.Errorf("summary = %+v", summary)
 	}
-	desktopPath := filepath.Join(env.store.root, "noble", "24.04.5", "ubuntu", "ubuntu_desktop_24.04.5_amd64_20260423-1.iso")
+	desktopPath := filepath.Join(env.store.root, "noble", "24.04.5", "ubuntu", "ubuntu_desktop_24.04.5_amd64.iso")
 	if b, err := os.ReadFile(desktopPath); err != nil || string(b) != desktop {
 		t.Errorf("desktop object = %q, %v", b, err)
 	}
-	corePath := filepath.Join(env.store.root, "noble", "24.04", "ubuntu-core", "ubuntu-core_24_amd64_20260423.img.xz")
+	corePath := filepath.Join(env.store.root, "noble", "24.04", "ubuntu-core", "ubuntu-core_24_amd64.img.xz")
 	if b, err := os.ReadFile(corePath); err != nil || string(b) != core {
 		t.Errorf("core object = %q, %v", b, err)
 	}
@@ -1004,42 +1004,6 @@ func TestSyncDryRunReportsAllIssues(t *testing.T) {
 		if !slices.ContainsFunc(summary.Issues, func(issue string) bool { return strings.Contains(issue, want) }) {
 			t.Errorf("issues = %v; want one for %s", summary.Issues, want)
 		}
-	}
-}
-
-// TestSyncMultipleSerials checks that a newer build of an existing release is
-// added while the old object is kept, and that the vfs serves the newer one.
-func TestSyncMultipleSerials(t *testing.T) {
-	env := newTestEnv(t)
-	at := time.Date(2026, 4, 23, 10, 0, 0, 0, time.UTC)
-	desktop := "new desktop bytes"
-	env.add("ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", desktop, at)
-	env.add("ubuntu/releases/24.04/release/SHA256SUMS", sumsFor(map[string]string{
-		"ubuntu-24.04.5-desktop-amd64.iso": desktop,
-	}), at)
-
-	summary, err := env.sync(context.Background(), false)
-	if err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	if summary.Uploaded == 0 {
-		t.Fatalf("summary = %+v; want uploads", summary)
-	}
-
-	// The old build seeded by newTestEnv is still present.
-	oldPath := filepath.Join(env.store.root, "noble", "24.04.5", "ubuntu", "ubuntu_desktop_24.04.5_amd64_20250101.iso")
-	if _, err := os.Stat(oldPath); err != nil {
-		t.Errorf("old build was removed: %v", err)
-	}
-
-	idx := index.New()
-	if err := idx.Refresh(context.Background(), env.store); err != nil {
-		t.Fatal(err)
-	}
-	view := vfs.NewCatalog(idx).View(context.Background(), env.store, vfs.LayoutCDImage)
-	_, object, ok := view.Resolve("ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso")
-	if !ok || object != "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso" {
-		t.Errorf("resolved object = %q, %v; want the newer serial", object, ok)
 	}
 }
 
@@ -1142,7 +1106,7 @@ func TestUploadCommand(t *testing.T) {
 	}, nil, nil)
 	s.Runner = runner
 	s.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-	target := Target{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso"}
+	target := Target{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso"}
 	if err := s.upload(context.Background(), target, "/tmp/image.iso"); err != nil {
 		t.Fatalf("upload: %v", err)
 	}
@@ -1167,7 +1131,7 @@ func TestUploadLogsOutputOnFailure(t *testing.T) {
 	s := New(Config{}, nil, nil)
 	s.Runner = runner
 	s.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-	target := Target{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso"}
+	target := Target{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64.iso"}
 	if err := s.upload(context.Background(), target, "/tmp/image.iso"); err == nil {
 		t.Fatal("upload succeeded, want error")
 	}
