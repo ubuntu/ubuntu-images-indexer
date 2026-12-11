@@ -16,6 +16,8 @@ type searchPageData struct {
 	Series  string
 	Project string
 	Arch    string
+	ShowEOL bool
+	Action  string
 	Options vfs.Facets
 	Results []searchEntry
 }
@@ -36,16 +38,22 @@ type searchEntry struct {
 // lists every image the view exposes; query parameters narrow that list.
 func (s *Server) renderSearch(w http.ResponseWriter, r *http.Request, view *vfs.View) error {
 	query := r.URL.Query()
+	showEOL := showEndOfLife(query)
 	data := searchPageData{
 		Query:   query.Get("q"),
 		Series:  query.Get("series"),
 		Project: query.Get("project"),
 		Arch:    query.Get("arch"),
+		ShowEOL: showEOL,
+		Action:  "/search",
 		Options: view.Facets(),
 	}
 
 	for _, file := range view.Files() {
 		if !isImage(file) || !matchesSearch(file, query) {
+			continue
+		}
+		if !showEOL && view.IsEndOfLife(file.Container, file.Object.Name) {
 			continue
 		}
 		folder := path.Dir(file.Path)
@@ -65,6 +73,24 @@ func (s *Server) renderSearch(w http.ResponseWriter, r *http.Request, view *vfs.
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	return tmpl_search.ExecuteTemplate(w, "base", data)
+}
+
+// showEndOfLife reports whether the request asked to display end-of-life
+// images. The checkbox submits show-eol=1; a few spellings are accepted so
+// hand-written links keep working, and an absent or false value keeps those
+// images hidden.
+func showEndOfLife(query url.Values) bool {
+	for _, name := range []string{"show-eol", "show_eol", "eol"} {
+		for _, raw := range query[name] {
+			switch strings.ToLower(strings.TrimSpace(raw)) {
+			case "", "0", "false", "off", "no":
+				continue
+			default:
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // isImage reports whether an object is an image rather than one of the

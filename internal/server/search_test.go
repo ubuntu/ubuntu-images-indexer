@@ -111,6 +111,79 @@ func TestListingDropdownsListIndexValues(t *testing.T) {
 	}
 }
 
+// endOfLifeTestServer holds one end-of-life image, one supported image with
+// metadata and one image without a metadata companion.
+func endOfLifeTestServer(t *testing.T) *Server {
+	t.Helper()
+	const (
+		eol       = "24.04.6/ubuntu/ubuntu_desktop_24.04.6_amd64_20240418.iso"
+		supported = "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240418.iso"
+		noMeta    = "24.04.4/kubuntu/kubuntu_desktop_24.04.4_amd64_20240418.iso"
+	)
+	st := fakeStorage{
+		objects: map[string][]storage.Object{
+			"noble": {
+				{Name: eol, Size: 2048},
+				{Name: eol + ".metadata.json", Size: 64},
+				{Name: supported, Size: 2048},
+				{Name: supported + ".metadata.json", Size: 64},
+				{Name: noMeta, Size: 2048},
+			},
+		},
+		content: map[string]string{
+			"noble/" + eol + ".metadata.json":       `{"tags": ["canonical", "supported", "end-of-life"]}`,
+			"noble/" + supported + ".metadata.json": `{"tags": ["canonical", "supported"]}`,
+		},
+	}
+	return newServer(t, st, nil)
+}
+
+func TestSearchHidesEndOfLifeByDefault(t *testing.T) {
+	s := endOfLifeTestServer(t)
+	const eol = "ubuntu_desktop_24.04.6_amd64_20240418.iso"
+
+	body := search(t, s, "/search")
+	if strings.Contains(body, eol) {
+		t.Errorf("search displayed an end-of-life image by default: %s", body)
+	}
+	for _, want := range []string{
+		"ubuntu_desktop_24.04.5_amd64_20240418.iso",
+		"kubuntu_desktop_24.04.4_amd64_20240418.iso",
+		`type="checkbox" name="show-eol"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("search missing %q: %s", want, body)
+		}
+	}
+
+	body = search(t, s, "/search?show-eol=1")
+	if !strings.Contains(body, eol) {
+		t.Errorf("search with show-eol missing the end-of-life image: %s", body)
+	}
+	if !strings.Contains(body, `type="checkbox" name="show-eol" value="1" checked`) {
+		t.Errorf("end-of-life checkbox is not checked: %s", body)
+	}
+}
+
+func TestListingHidesEndOfLifeByDefault(t *testing.T) {
+	s := endOfLifeTestServer(t)
+	const dir = "/noble/24.04.6/ubuntu/"
+	const eol = "ubuntu_desktop_24.04.6_amd64_20240418.iso"
+
+	body := search(t, s, dir)
+	if strings.Contains(body, `>`+eol+`<`) {
+		t.Errorf("listing displayed an end-of-life image by default: %s", body)
+	}
+	if !strings.Contains(body, `type="checkbox" name="show-eol"`) {
+		t.Errorf("listing missing the end-of-life checkbox: %s", body)
+	}
+
+	body = search(t, s, dir+"?show-eol=1")
+	if !strings.Contains(body, `>`+eol+`<`) {
+		t.Errorf("listing with show-eol missing the end-of-life image: %s", body)
+	}
+}
+
 func TestSearchOnLegacyHost(t *testing.T) {
 	st := fakeStorage{objects: map[string][]storage.Object{
 		"noble": {

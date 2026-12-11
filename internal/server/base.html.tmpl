@@ -14,6 +14,8 @@
   td.size, td.modified { white-space: nowrap; color: #555; width: 1%; }
   form { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; margin-bottom: 1rem; justify-content: center }
   form label { display: flex; flex-direction: column; gap: .25rem; }
+  form.filters { justify-content: flex-start; margin-top: -.5rem; }
+  form.filters label { flex-direction: row; align-items: center; }
   form input, form select { padding: .25rem .4rem; }
   a { text-decoration: none; }
   a:hover { text-decoration: underline; }
@@ -35,7 +37,16 @@
     <option value="">Any</option>
 {{range .Options.Architectures}}    <option value="{{.}}"{{if eq . $.Arch}} selected{{end}}>{{.}}</option>
 {{end}}  </select></label>
+  {{if .ShowEOL}}<input type="hidden" name="show-eol" value="1">{{end}}
   <button type="submit">Search</button>
+</form>
+<form class="filters" action="{{.Action}}" method="get">
+  <input type="hidden" name="q" value="{{.Query}}">
+  <input type="hidden" name="series" value="{{.Series}}">
+  <input type="hidden" name="project" value="{{.Project}}">
+  <input type="hidden" name="arch" value="{{.Arch}}">
+  <label class="toggle"><input type="checkbox" name="show-eol" value="1"{{if .ShowEOL}} checked{{end}} onchange="this.form.submit()"> Show end-of-life images</label>
+  <noscript><button type="submit">Apply</button></noscript>
 </form>
 {{template "content" .}}
 </body>
