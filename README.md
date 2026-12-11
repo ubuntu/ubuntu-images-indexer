@@ -281,6 +281,28 @@ An indexed object is served with a redirect to the object store; directories are
 rendered as listings. This replaces the earlier host+URI redirect farm, so the
 same layout logic drives both the HTTP and rsync listeners.
 
+### Searching images
+
+`/search` lists images as a flat table instead of a directory tree. Each row
+links straight to the image in the object store and back to the folder it came
+from, where companion files such as checksums, signatures and manifests are
+available. With no parameters it lists every image exposed by the selected
+layout; query parameters narrow the result:
+
+```sh
+/search?q=desktop                 # free text over paths and parsed fields
+/search?release=noble             # release version, series or container
+/search?product=kubuntu           # product or flavour
+/search?arch=arm64                # architecture
+/search?version=24.04.3           # artifact version
+/search?ext=.iso                  # artifact extension
+```
+
+`release`, `series`, `container`, `codename`, `product`, `project`,
+`subproject`, `arch`, `architecture`, `version`, `ext`, `name` and `folder` are
+understood as exact, case-insensitive filters; repeated or comma-separated
+values are alternatives. Filters combine with each other and with free text.
+
 ### Latest permalinks
 
 The canonical layout exposes a virtual `latest` folder in every series

@@ -1,0 +1,22 @@
+{{define "title"}}Search images{{end}}
+{{define "content"}}
+<h1>Search images</h1>
+<form action="/search" method="get">
+  <label>Search <input type="search" name="q" value="{{.Query}}" placeholder="name, product, release&#8230;"></label>
+  <label>Release <input type="search" name="release" value="{{.Release}}" placeholder="24.04 or noble"></label>
+  <label>Product <input type="search" name="product" value="{{.Product}}" placeholder="ubuntu, kubuntu&#8230;"></label>
+  <label>Architecture <input type="search" name="arch" value="{{.Arch}}" placeholder="amd64, arm64&#8230;"></label>
+  <button type="submit">Search</button>
+</form>
+{{if .Results}}
+<table>
+<thead><tr><th>Image</th><th>Folder</th><th>Size</th><th>Last modified</th></tr></thead>
+<tbody>
+{{range .Results}}<tr><td><a href="{{.URL}}">{{.Name}}</a></td><td><a href="{{.FolderURL}}">{{.Folder}}</a></td><td class="size">{{.Size}}</td><td class="modified">{{.Modified}}</td></tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p>No images matched.</p>
+{{end}}
+{{end}}

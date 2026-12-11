@@ -17,10 +17,13 @@ import (
 	"github.com/ubuntu/ubimi/internal/vfs"
 )
 
-//go:embed listing.html.tmpl
-var tmpllistingFS embed.FS
+//go:embed base.html.tmpl listing.html.tmpl search.html.tmpl
+var tmplFS embed.FS
 
-var tmpl_listing = template.Must(template.ParseFS(tmpllistingFS, "listing.html.tmpl"))
+var (
+	tmpl_listing = template.Must(template.ParseFS(tmplFS, "base.html.tmpl", "listing.html.tmpl"))
+	tmpl_search  = template.Must(template.ParseFS(tmplFS, "base.html.tmpl", "search.html.tmpl"))
+)
 
 // Server serves the canonical images tree through the layout selected for each
 // request hostname, redirecting object requests to the object store.
@@ -69,6 +72,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	view := s.view(r.Host)
+	if r.URL.Path == "/search" || r.URL.Path == "/search/" {
+		if err := s.renderSearch(w, r, view); err != nil {
+			http.Error(w, "render error", http.StatusInternalServerError)
+		}
+		return
+	}
 	clean := strings.Trim(r.URL.Path, "/")
 	name := clean
 	if name == "" {
@@ -170,7 +179,7 @@ func (s *Server) renderListing(w http.ResponseWriter, view *vfs.View, entries []
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	return tmpl_listing.Execute(w, data)
+	return tmpl_listing.ExecuteTemplate(w, "base", data)
 }
 
 // parentOf returns the parent prefix with a trailing slash, or "" at the root.
