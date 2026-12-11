@@ -4,6 +4,8 @@ import (
 	"io"
 	"io/fs"
 	"strings"
+
+	"github.com/ubuntu/ubimi/internal/index"
 )
 
 // EOLFilter selects which images a filesystem exposes: everything, only
@@ -110,8 +112,8 @@ func imageObject(object string) (string, bool) {
 			return object, true
 		}
 	}
-	if strings.HasSuffix(lower, metadataSuffix) {
-		image := object[:len(object)-len(metadataSuffix)]
+	if strings.HasSuffix(lower, index.MetadataSuffix) {
+		image := object[:len(object)-len(index.MetadataSuffix)]
 		if imageObjectNameIsImage(image) {
 			return image, true
 		}

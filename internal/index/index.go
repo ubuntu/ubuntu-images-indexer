@@ -20,12 +20,16 @@ import (
 type Index struct {
 	mu      sync.RWMutex
 	snap    map[string][]storage.Object
+	tags    map[metadataKey][]string
 	version uint64
 }
 
 // New returns an empty index.
 func New() *Index {
-	return &Index{snap: make(map[string][]storage.Object)}
+	return &Index{
+		snap: make(map[string][]storage.Object),
+		tags: make(map[metadataKey][]string),
+	}
 }
 
 // Refresh discovers every container, crawls the objects in each and atomically
@@ -70,13 +74,26 @@ func (i *Index) Refresh(ctx context.Context, st storage.Storage) error {
 		next[c] = objs
 	}
 
-	i.mu.Lock()
+	// Failed containers keep their previous contents, and so do their cached
+	// metadata tags. Only metadata companions seen for the first time need to
+	// be read; later refreshes reuse the tags already in the index.
+	i.mu.RLock()
 	for _, c := range names {
 		if _, ok := next[c]; !ok {
 			next[c] = i.snap[c]
 		}
 	}
+	previousTags := make(map[metadataKey][]string, len(i.tags))
+	for key, tags := range i.tags {
+		previousTags[key] = tags
+	}
+	i.mu.RUnlock()
+
+	tags := i.readTags(ctx, st, next, previousTags)
+
+	i.mu.Lock()
 	i.snap = next
+	i.tags = tags
 	i.version++
 	i.mu.Unlock()
 
