@@ -51,6 +51,15 @@ func TestLayoutVirtual(t *testing.T) {
 			"ubuntu/releases/24.04/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz",
 			"ubuntu/releases/noble/release/ubuntu-24.04.5-netboot-arm64+largemem.tar.gz",
 		}},
+		{LayoutCDImage, "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240423-1.iso.manifest", []string{
+			"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso.manifest",
+			"ubuntu/releases/noble/release/ubuntu-24.04.5-desktop-amd64.iso.manifest",
+			"ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.manifest",
+			"ubuntu/releases/noble/release/ubuntu-24.04.5-desktop-amd64.manifest",
+		}},
+		{LayoutImages, "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240423-1.iso.manifest", []string{
+			"noble/24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20240423-1.iso.manifest",
+		}},
 	}
 	for _, tc := range cases {
 		got := tc.layout.virtual("noble", tc.canonical)

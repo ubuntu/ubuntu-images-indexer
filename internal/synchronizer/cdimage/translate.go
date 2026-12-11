@@ -157,6 +157,52 @@ func companionBaseKey(file SourceFile) (string, bool) {
 	return sourceKey(file.Source, base), true
 }
 
+// companionExtension returns the canonical extension a companion keeps once
+// attached to its primary artifact. The extension is always appended to the
+// primary's full name with its extension, so a replacement-style .manifest next
+// to an .iso becomes .iso.manifest, and an appended .iso.torrent stays
+// .iso.torrent.
+func (t *Translator) companionExtension(file SourceFile) (string, bool) {
+	base, ok := t.companionBase(file)
+	if !ok {
+		return "", false
+	}
+	primaryPath := base
+	if file.Source != "" {
+		prefix := file.Source + "\x00"
+		if !strings.HasPrefix(primaryPath, prefix) {
+			return "", false
+		}
+		primaryPath = strings.TrimPrefix(primaryPath, prefix)
+	}
+	_, _, primaryExt, ok := splitArchExtension(baseName(primaryPath))
+	if !ok {
+		return "", false
+	}
+	_, _, companionExt, ok := splitArchExtension(baseName(file.Path))
+	if !ok {
+		return "", false
+	}
+	if strings.HasPrefix(companionExt, primaryExt+".") {
+		return companionExt, true
+	}
+	return primaryExt + companionExt, true
+}
+
+// markCompanion records that c is a companion of another artifact and gives it
+// the canonical extension built from the primary's extension and the
+// companion's own suffix.
+func (t *Translator) markCompanion(c *candidate, file SourceFile) {
+	if !t.isCompanion(file) {
+		return
+	}
+	c.Kind = KindCompanion
+	c.primary = false
+	if extension, ok := t.companionExtension(file); ok {
+		c.Extension = extension
+	}
+}
+
 // Translate maps one source file to its canonical target. The serial comes
 // from the caller: .disk/info for ISOs, the source mtime for other artifacts,
 // or the accompanying artifact for companions.
@@ -410,10 +456,7 @@ func (t *Translator) releaseCandidate(file SourceFile, sp sourcePath, parsed leg
 		Kind:         KindArtifact,
 		primary:      true,
 	}
-	if t.isCompanion(file) {
-		c.Kind = KindCompanion
-		c.primary = false
-	}
+	t.markCompanion(&c, file)
 	return c, nil
 }
 
@@ -455,10 +498,7 @@ func (t *Translator) coreCandidate(file SourceFile, sp sourcePath, parsed legacy
 		Kind:         KindArtifact,
 		primary:      true,
 	}
-	if t.isCompanion(file) {
-		c.Kind = KindCompanion
-		c.primary = false
-	}
+	t.markCompanion(&c, file)
 	return c, nil
 }
 

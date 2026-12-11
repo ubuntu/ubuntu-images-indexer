@@ -332,6 +332,7 @@ func TestPlanReplacementCompanions(t *testing.T) {
 	iso := "ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso"
 	manifest := "ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.manifest"
 	list := "ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.list"
+	torrent := "ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso.torrent"
 	img := "ubuntu/releases/24.04/release/ubuntu-24.04.5-preinstalled-desktop-arm64+raspi.img.xz"
 	imgManifest := "ubuntu/releases/24.04/release/ubuntu-24.04.5-preinstalled-desktop-arm64+raspi.manifest"
 	core := "ubuntu-core/24/stable/20261015.1/ubuntu-core-24-amd64.img.xz"
@@ -339,6 +340,7 @@ func TestPlanReplacementCompanions(t *testing.T) {
 	files := []SourceFile{
 		source(iso, at),
 		source(manifest, at),
+		source(torrent, at),
 		// The list is published after the image and would get its own mtime
 		// serial if it were not recognised as a companion.
 		source(list, at.Add(24*time.Hour)),
@@ -367,10 +369,11 @@ func TestPlanReplacementCompanions(t *testing.T) {
 		object string
 		serial images.Serial
 	}{
-		{manifest, "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.manifest", isoSerial},
-		{list, "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.list", isoSerial},
-		{imgManifest, "24.04.5/ubuntu/ubuntu_preinstalled-desktop_24.04.5_arm64+raspi_20260423.manifest", imgSerial},
-		{coreManifest, "24.04/ubuntu-core/ubuntu-core_24_amd64_20261015-1.manifest", coreSerial},
+		{manifest, "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.manifest", isoSerial},
+		{list, "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.list", isoSerial},
+		{torrent, "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.torrent", isoSerial},
+		{imgManifest, "24.04.5/ubuntu/ubuntu_preinstalled-desktop_24.04.5_arm64+raspi_20260423.img.xz.manifest", imgSerial},
+		{coreManifest, "24.04/ubuntu-core/ubuntu-core_24_amd64_20261015-1.img.xz.manifest", coreSerial},
 	}
 	for _, tc := range cases {
 		target, ok := bySource[tc.source]

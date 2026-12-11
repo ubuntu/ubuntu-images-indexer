@@ -251,15 +251,16 @@ serial. The source tree uses two naming styles:
   `ubuntu-core-24-amd64.model-assertion`. These are matched to the primary image
   with the same stem in the same directory.
 
-Their canonical name keeps the original companion extension and the serial of
-the artifact they accompany. Examples:
+Their canonical name always appends the companion extension to the image's
+full name with its extension, and keeps the serial of the artifact they
+accompany. Examples:
 
 ```text
 ubuntu-24.04.5-desktop-amd64.iso.zsync
 → ubuntu_desktop_24.04.5_amd64_<serial>.iso.zsync
 
 ubuntu-24.04.5-desktop-amd64.manifest
-→ ubuntu_desktop_24.04.5_amd64_<serial>.manifest
+→ ubuntu_desktop_24.04.5_amd64_<serial>.iso.manifest
 ```
 
 ## Serial rules
