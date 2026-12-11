@@ -59,10 +59,14 @@ type entry struct {
 }
 
 type pageData struct {
-	Path   string
-	Parent string
-	Dirs   []entry
-	Files  []entry
+	Path    string
+	Parent  string
+	Dirs    []entry
+	Files   []entry
+	Query   string
+	Series  string
+	Project string
+	Arch    string
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -123,7 +127,7 @@ func (s *Server) view(host string) *vfs.View {
 }
 
 func (s *Server) renderListing(w http.ResponseWriter, view *vfs.View, entries []fs.DirEntry, clean string) error {
-	data := pageData{Path: "/"}
+	data := pageData{Path: "/", Query: "", Series: "", Project: "", Arch: ""}
 	if clean != "" {
 		data.Path = "/" + clean + "/"
 		data.Parent = "/" + parentOf(clean)
