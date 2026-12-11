@@ -13,8 +13,8 @@ import (
 // searchPageData is the data rendered by search.html.tmpl.
 type searchPageData struct {
 	Query   string
-	Release string
-	Product string
+	Series  string
+	Project string
 	Arch    string
 	Results []searchEntry
 }
@@ -37,9 +37,9 @@ func (s *Server) renderSearch(w http.ResponseWriter, r *http.Request, view *vfs.
 	query := r.URL.Query()
 	data := searchPageData{
 		Query:   query.Get("q"),
-		Release: firstValue(query, "release", "series"),
-		Product: firstValue(query, "product", "project"),
-		Arch:    firstValue(query, "arch", "architecture"),
+		Series:  query.Get("series"),
+		Project: query.Get("project"),
+		Arch:    query.Get("arch"),
 	}
 
 	for _, file := range view.Files() {
@@ -125,9 +125,9 @@ func matchesSearch(file vfs.File, query url.Values) bool {
 
 	// Free text is split into terms that must all occur somewhere in the
 	// canonical path or its parsed fields.
-	for _, key := range []string{"q", "query", "search", "term", "filter", "text"} {
-		for _, value := range query[key] {
-			for _, term := range strings.Fields(value) {
+	for _, value := range query["q"] {
+		if value != "" {
+			for term := range strings.FieldsSeq(value) {
 				if !strings.Contains(haystack, strings.ToLower(term)) {
 					return false
 				}
@@ -136,29 +136,21 @@ func matchesSearch(file vfs.File, query url.Values) bool {
 	}
 
 	filters := []struct {
-		keys       []string
+		key        string
 		candidates []string
 	}{
-		{[]string{"release"}, []string{obj.Release.String(), seriesOf(obj), file.Container, obj.Version}},
-		{[]string{"series", "container", "codename"}, []string{file.Container, seriesOf(obj), obj.Release.String()}},
-		{[]string{"product", "flavour", "flavor"}, []string{obj.Product}},
-		{[]string{"project"}, []string{obj.Project}},
-		{[]string{"subproject"}, []string{obj.Subproject}},
-		{[]string{"arch", "architecture"}, []string{obj.Architecture}},
-		{[]string{"version"}, []string{obj.Version, obj.Release.String(), seriesOf(obj)}},
-		{[]string{"ext", "extension", "type"}, []string{obj.Extension, strings.TrimPrefix(obj.Extension, ".")}},
-		{[]string{"name", "filename"}, []string{path.Base(file.Path), file.Object.Name}},
-		{[]string{"folder", "path"}, []string{file.Path}},
+		{"release", []string{obj.Release.String(), seriesOf(obj), file.Container, obj.Version}},
+		{"series", []string{file.Container, seriesOf(obj), obj.Release.String()}},
+		{"project", []string{obj.Project}},
+		{"arch", []string{obj.Architecture}},
 	}
 	for _, filter := range filters {
-		for _, key := range filter.keys {
-			values, ok := query[key]
-			if !ok {
-				continue
-			}
-			if !matchesAny(values, filter.candidates) {
-				return false
-			}
+		value := query.Get(filter.key)
+		if value == "" {
+			continue
+		}
+		if !matchesAny(value, filter.candidates) {
+			return false
 		}
 	}
 	return true
@@ -167,17 +159,15 @@ func matchesSearch(file vfs.File, query url.Values) bool {
 // matchesAny reports whether any comma-separated value equals a candidate,
 // ignoring case. Repeated parameters are alternatives, so they narrow a search
 // as a group rather than each having to match.
-func matchesAny(values, candidates []string) bool {
-	for _, value := range values {
-		for _, want := range strings.Split(value, ",") {
-			want = strings.TrimSpace(want)
-			if want == "" {
-				continue
-			}
-			for _, candidate := range candidates {
-				if candidate != "" && strings.EqualFold(candidate, want) {
-					return true
-				}
+func matchesAny(value string, candidates []string) bool {
+	for want := range strings.SplitSeq(value, ",") {
+		want = strings.TrimSpace(want)
+		if want == "" {
+			continue
+		}
+		for _, candidate := range candidates {
+			if candidate != "" && strings.EqualFold(candidate, want) {
+				return true
 			}
 		}
 	}
@@ -187,15 +177,6 @@ func matchesAny(values, candidates []string) bool {
 func seriesOf(obj images.Object) string {
 	if series, ok := obj.Release.Series(); ok {
 		return series.String()
-	}
-	return ""
-}
-
-func firstValue(values url.Values, keys ...string) string {
-	for _, key := range keys {
-		if value := values.Get(key); value != "" {
-			return value
-		}
 	}
 	return ""
 }
