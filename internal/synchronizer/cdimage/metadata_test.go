@@ -106,7 +106,7 @@ func TestRenderImageMetadata(t *testing.T) {
 			series:    "10.10",
 			arch:      "amd64",
 			version:   "10.10-beta",
-			tags:      []string{tagCommunity, tagEndOfLife},
+			tags:      []string{tagCommunity, tagBeta},
 			buildDate: "2026-04-23T10:30:45Z",
 		},
 		{
