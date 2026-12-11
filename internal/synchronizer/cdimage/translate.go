@@ -21,6 +21,9 @@ const (
 	// KindChecksum is the source SHA256SUMS or SHA256SUMS.gpg duplicated under
 	// one artifact's canonical checksum name.
 	KindChecksum
+	// KindMetadata is the generated .metadata.json companion that describes
+	// an image artifact.
+	KindMetadata
 )
 
 func (k TargetKind) String() string {
@@ -31,6 +34,8 @@ func (k TargetKind) String() string {
 		return "companion"
 	case KindChecksum:
 		return "checksum"
+	case KindMetadata:
+		return "metadata"
 	default:
 		return fmt.Sprintf("kind(%d)", int(k))
 	}

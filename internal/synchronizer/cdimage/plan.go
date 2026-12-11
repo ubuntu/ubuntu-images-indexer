@@ -49,7 +49,8 @@ func (t *Translator) Plan(files []SourceFile, serials map[string]images.Serial) 
 
 	// The source checksum file is never uploaded folder-level. Its bytes are
 	// duplicated under every primary artifact in the same source directory.
-	var checksumTargets []Target
+	// Every image also gets a generated metadata companion.
+	var checksumTargets, metadataTargets []Target
 	for _, target := range targets {
 		if target.Kind != KindArtifact {
 			continue
@@ -61,8 +62,10 @@ func (t *Translator) Plan(files []SourceFile, serials map[string]images.Serial) 
 		if path, ok := signatures[dir]; ok {
 			checksumTargets = append(checksumTargets, checksumTarget(target, path, ".sha256.gpg"))
 		}
+		metadataTargets = append(metadataTargets, metadataTarget(target))
 	}
 	targets = append(targets, checksumTargets...)
+	targets = append(targets, metadataTargets...)
 	return t.dedupeTargets(targets), issues
 }
 

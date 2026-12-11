@@ -177,6 +177,12 @@ separately so routine runs stay small:
 ./cdimage-sync -config config-synchronizer.toml
 ```
 
+Every image artifact is mirrored with a generated
+`<image_full_name_with_extension>.metadata.json` companion next to it. The
+file records the image name, project, optional subproject, build date (the
+source's last-modified time), series, full architecture and version. Like every
+other canonical object it is added once and never updated or deleted.
+
 Useful flags:
 
 - `-source` limits the run to a comma-separated subset of configured sources;

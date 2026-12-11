@@ -1,8 +1,10 @@
 package cdimage
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ubuntu/ubimi/internal/images"
 )
@@ -49,6 +51,104 @@ func TestParseDiskInfo(t *testing.T) {
 		if tc.ok && got != tc.want {
 			t.Errorf("%s: ParseDiskInfo = %v; want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestRenderImageMetadata(t *testing.T) {
+	at := time.Date(2026, 4, 23, 10, 30, 45, 123456789, time.UTC)
+	cases := []struct {
+		name      string
+		image     Target
+		subproc   string
+		hasSub    bool
+		project   string
+		series    string
+		arch      string
+		version   string
+		buildDate string
+	}{
+		{
+			name:      "desktop ISO",
+			image:     Target{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso", Release: "24.04.5"},
+			subproc:   "desktop",
+			hasSub:    true,
+			project:   "ubuntu",
+			series:    "24.04",
+			arch:      "amd64",
+			version:   "24.04.5",
+			buildDate: "2026-04-23T10:30:45Z",
+		},
+		{
+			name:      "architecture variant without subproject",
+			image:     Target{Container: "resolute", Object: "26.04/ubuntu/ubuntu_26.04_riscv64+icicle_20260418.iso", Release: "26.04"},
+			project:   "ubuntu",
+			series:    "26.04",
+			arch:      "riscv64+icicle",
+			version:   "26.04",
+			buildDate: "2026-04-23T10:30:45Z",
+		},
+		{
+			name:      "milestone release",
+			image:     Target{Container: "maverick", Object: "10.10-beta/kubuntu/kubuntu_desktop_10.10-beta_amd64_20101010.iso", Release: "10.10-beta"},
+			subproc:   "desktop",
+			hasSub:    true,
+			project:   "kubuntu",
+			series:    "10.10",
+			arch:      "amd64",
+			version:   "10.10-beta",
+			buildDate: "2026-04-23T10:30:45Z",
+		},
+		{
+			name:      "ubuntu-core uses its major version",
+			image:     Target{Container: "noble", Object: "24.04/ubuntu-core/ubuntu-core_24_amd64_20261015.img.xz", Release: "24.04"},
+			project:   "ubuntu-core",
+			series:    "24.04",
+			arch:      "amd64",
+			version:   "24",
+			buildDate: "2026-04-23T10:30:45Z",
+		},
+	}
+	for _, tc := range cases {
+		data, err := renderImageMetadata(tc.image, at)
+		if err != nil {
+			t.Errorf("%s: renderImageMetadata: %v", tc.name, err)
+			continue
+		}
+		var got imageMetadata
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Errorf("%s: invalid JSON %q: %v", tc.name, data, err)
+			continue
+		}
+		if got.Name != baseName(tc.image.Object) {
+			t.Errorf("%s: name = %q; want %q", tc.name, got.Name, baseName(tc.image.Object))
+		}
+		if got.Project != tc.project || got.Series != tc.series || got.Architecture != tc.arch || got.Version != tc.version || got.BuildDate != tc.buildDate {
+			t.Errorf("%s: metadata = %+v", tc.name, got)
+		}
+		if tc.hasSub {
+			if got.Subproject == nil || *got.Subproject != tc.subproc {
+				t.Errorf("%s: subproject = %v; want %q", tc.name, got.Subproject, tc.subproc)
+			}
+		} else if got.Subproject != nil {
+			t.Errorf("%s: subproject = %q; want null", tc.name, *got.Subproject)
+		}
+		if !strings.Contains(string(data), `"subproject": null`) && !tc.hasSub {
+			t.Errorf("%s: JSON has no null subproject: %s", tc.name, data)
+		}
+	}
+}
+
+func TestMetadataTarget(t *testing.T) {
+	image := Target{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso", Source: "src", SourceName: "cdimage", Release: "24.04.5"}
+	target := metadataTarget(image)
+	if target.Object != image.Object+metadataSuffix || target.Kind != KindMetadata || target.Source != image.Source || target.SourceName != image.SourceName || target.Release != image.Release {
+		t.Errorf("metadataTarget = %+v", target)
+	}
+	if got, ok := metadataImageObject(target.Object); !ok || got != image.Object {
+		t.Errorf("metadataImageObject(%q) = %q, %v", target.Object, got, ok)
+	}
+	if _, ok := metadataImageObject(image.Object); ok {
+		t.Errorf("metadataImageObject(%q) reported a metadata object", image.Object)
 	}
 }
 

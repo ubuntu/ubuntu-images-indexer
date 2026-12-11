@@ -314,6 +314,7 @@ func TestPlanChecksums(t *testing.T) {
 		{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.manifest", Source: "ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso.manifest", Kind: KindCompanion, Serial: ser, Product: "ubuntu", Release: "24.04.5"},
 		{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.sha256", Source: "ubuntu/releases/24.04/release/SHA256SUMS", Kind: KindChecksum, Serial: ser, Product: "ubuntu", Release: "24.04.5"},
 		{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.sha256.gpg", Source: "ubuntu/releases/24.04/release/SHA256SUMS.gpg", Kind: KindChecksum, Serial: ser, Product: "ubuntu", Release: "24.04.5"},
+		{Container: "noble", Object: "24.04.5/ubuntu/ubuntu_desktop_24.04.5_amd64_20260423-1.iso.metadata.json", Source: "ubuntu/releases/24.04/release/ubuntu-24.04.5-desktop-amd64.iso", Kind: KindMetadata, Serial: ser, Product: "ubuntu", Release: "24.04.5"},
 	}
 	if len(targets) != len(want) {
 		t.Fatalf("Plan targets = %+v; want %d entries", targets, len(want))
@@ -403,14 +404,17 @@ func TestPlanNetbootChecksums(t *testing.T) {
 	if len(issues) > 0 {
 		t.Fatalf("Plan: %v", issues)
 	}
-	if len(targets) != 2 {
-		t.Fatalf("targets = %+v; want artifact and checksum", targets)
+	if len(targets) != 3 {
+		t.Fatalf("targets = %+v; want artifact, checksum and metadata", targets)
 	}
 	if targets[0].Object != "24.04.5/ubuntu/ubuntu_netboot_24.04.5_arm64+largemem_20260423-1.tar.gz" {
 		t.Errorf("artifact object = %q", targets[0].Object)
 	}
 	if targets[1].Object != targets[0].Object+".sha256" || targets[1].Kind != KindChecksum {
 		t.Errorf("checksum target = %+v", targets[1])
+	}
+	if targets[2].Object != targets[0].Object+".metadata.json" || targets[2].Kind != KindMetadata {
+		t.Errorf("metadata target = %+v", targets[2])
 	}
 }
 
@@ -454,6 +458,7 @@ func TestDeduplicate(t *testing.T) {
 	want := []string{
 		"14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64_20260423-1.iso",
 		"14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64_20260423-1.iso.manifest",
+		"14.04.6/ubuntu/ubuntu_desktop_14.04.6_amd64_20260423-1.iso.metadata.json",
 	}
 	if strings.Join(objects, ",") != strings.Join(want, ",") {
 		t.Errorf("Plan objects = %v; want %v", objects, want)
