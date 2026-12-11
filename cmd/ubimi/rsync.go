@@ -30,9 +30,16 @@ func serveRsync(ctx context.Context, cfg config.RsyncConfig, idx *index.Index, s
 	for _, name := range names {
 		var filesystem fs.FS
 		if layout, ok := vfs.ParseLayout(name); ok {
-			filesystem = views[layout]
+			// The archive module is the only one that serves end-of-life
+			// images, and it serves nothing else. Every other module exposes
+			// supported images only.
+			if layout == vfs.LayoutOldReleases {
+				filesystem = views[layout].FilterEOL(vfs.EOLEndOfLifeOnly)
+			} else {
+				filesystem = views[layout].FilterEOL(vfs.EOLSupportedOnly)
+			}
 		} else {
-			filesystem = vfs.New(ctx, idx, st)
+			filesystem = vfs.New(ctx, idx, st).FilterEOL(vfs.EOLSupportedOnly)
 		}
 		modules = append(modules, rsyncd.Module{Name: name, FS: filesystem})
 	}

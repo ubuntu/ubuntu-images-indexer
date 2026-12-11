@@ -151,12 +151,16 @@ func (o canonicalObject) newerThan(prev canonicalObject) bool {
 // nested paths. It backs rsync modules that name no layout.
 type FS struct {
 	fsView
+	cat *Catalog
 }
 
 // New returns an FS reading structure from idx and contents from st. Streams
 // are opened with ctx so that shutdown cancels in-flight transfers.
 func New(ctx context.Context, idx *index.Index, st storage.Storage) *FS {
-	return &FS{fsView{ctx: ctx, st: st, m: canonicalMapper{idx: idx}}}
+	return &FS{
+		fsView: fsView{ctx: ctx, st: st, m: canonicalMapper{idx: idx}},
+		cat:    NewCatalog(idx),
+	}
 }
 
 // canonicalMapper maps paths in the canonical layout: the first path segment

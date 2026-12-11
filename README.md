@@ -224,6 +224,10 @@ rsync listener exposes that tree through one module per legacy layout:
   per-series container as the first path segment
   (`noble/24.04/ubuntu/...`).
 
+The rsync modules partition images by lifecycle state: `old-releases` serves
+only images tagged `end-of-life`, while every other module serves only supported
+images. An image without a metadata companion is considered supported.
+
 The legacy layouts are projections of the parsed canonical tree rather than
 string rewrites: the release series names the directory (its version, and the
 container's codename wherever the legacy tree keeps both), while artifact names
