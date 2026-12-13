@@ -568,6 +568,119 @@ func TestDownloadStagesPerSource(t *testing.T) {
 	syncer.release("b", "same/path.iso")
 }
 
+// newDownloadSyncer returns a syncer configured for one download source, with
+// fast retry settings so tests never sleep through a backoff.
+func newDownloadSyncer(t *testing.T, env *testEnv, name, base string) *Syncer {
+	t.Helper()
+	src := Source{Name: name, Layout: layoutOldReleases, HTTPURL: base}
+	syncer := New(Config{
+		Sources: []Source{src},
+		WorkDir: env.workDir,
+	}, nil, nil)
+	syncer.sources = map[string]Source{name: src}
+	syncer.DownloadAttempts = 3
+	syncer.DownloadBackoffBase = time.Microsecond
+	syncer.DownloadBackoffMax = time.Microsecond
+	syncer.DownloadIdleTimeout = 5 * time.Second
+	syncer.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	return syncer
+}
+
+// TestDownloadRetriesTransientFailure checks that a dropped connection, such as
+// the EOF failures a flaky mirror produces, is retried instead of failing the
+// target on the first attempt.
+func TestDownloadRetriesTransientFailure(t *testing.T) {
+	env := newTestEnv(t)
+	const payload = "image bytes"
+	var requests atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			// Close the connection without a response, which the client sees
+			// as EOF just like the old-releases failures.
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				conn.Close()
+			}
+			return
+		}
+		io.WriteString(w, payload)
+	}))
+	t.Cleanup(srv.Close)
+
+	syncer := newDownloadSyncer(t, env, "old-releases", srv.URL)
+	local, err := syncer.download(context.Background(), "old-releases", "plucky/ubuntu.img.xz")
+	if err != nil {
+		t.Fatalf("download: %v", err)
+	}
+	defer syncer.release("old-releases", "plucky/ubuntu.img.xz")
+	if got := requests.Load(); got != 2 {
+		t.Errorf("requests = %d; want 2", got)
+	}
+	if data, err := os.ReadFile(local); err != nil || string(data) != payload {
+		t.Errorf("staged content = %q, %v; want %q", data, err, payload)
+	}
+}
+
+// TestDownloadDoesNotRetryMissingObject checks that a 404 is final: retrying a
+// missing object only wastes the retry budget on every mirror mismatch.
+func TestDownloadDoesNotRetryMissingObject(t *testing.T) {
+	env := newTestEnv(t)
+	var requests atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	syncer := newDownloadSyncer(t, env, "old-releases", srv.URL)
+	_, err := syncer.download(context.Background(), "old-releases", "plucky/missing.img.xz")
+	if err == nil {
+		t.Fatal("download succeeded; want the missing object reported")
+	}
+	if got := requests.Load(); got != 1 {
+		t.Errorf("requests = %d; want 1 (no retry for 404)", got)
+	}
+}
+
+// TestDownloadAbandonsStalledAttempt is the regression test for a synchronizer
+// that hung forever when a mirror accepted the connection but never replied.
+func TestDownloadAbandonsStalledAttempt(t *testing.T) {
+	env := newTestEnv(t)
+	var requests atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+
+	syncer := newDownloadSyncer(t, env, "old-releases", srv.URL)
+	syncer.DownloadAttempts = 2
+	syncer.DownloadIdleTimeout = 50 * time.Millisecond
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := syncer.download(context.Background(), "old-releases", "plucky/stalled.iso")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("download succeeded; want the stalled attempt reported")
+		}
+		if !errors.Is(err, errDownloadStalled) {
+			t.Errorf("error = %v; want a stalled download", err)
+		}
+		if aborted(context.Background(), err) {
+			t.Error("stall reported as an interrupted run; want a failed target")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("download hung on a server that never replied")
+	}
+	if got := requests.Load(); got != 2 {
+		t.Errorf("requests = %d; want 2 stalled attempts", got)
+	}
+}
+
 // TestSyncReleasesSource mirrors releases.ubuntu.com, including server and WSL
 // products, and verifies them through the releases layout.
 func TestSyncReleasesSource(t *testing.T) {
@@ -1014,6 +1127,7 @@ func TestSyncDryRunReportsAllIssues(t *testing.T) {
 func fastSyncer(cfg Config, st storage.Storage, idx *index.Index) *Syncer {
 	s := New(cfg, st, idx)
 	s.Runner = ExecRunner{Attempts: 1}
+	s.DownloadAttempts = 1
 	return s
 }
 

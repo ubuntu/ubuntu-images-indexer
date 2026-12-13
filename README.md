@@ -92,6 +92,10 @@ immediately before its upload, so the work directory does not need room for the
 whole source tree. Historical ISOs without a usable `.disk/info` fall back to
 their modification-time serial.
 
+HTTP downloads are retried with backoff like external commands. An attempt that
+stops receiving data is abandoned and retried, so a mirror that accepts a
+connection but never responds cannot stall the whole run.
+
 ```sh
 # Prerequisites: rsync, bsdtar (libarchive-tools) and rclone.
 go build ./cmd/cdimage-sync

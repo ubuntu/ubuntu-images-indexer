@@ -94,6 +94,16 @@ const (
 	bsdtarTimeout = time.Minute
 	// rclone uploads whole images and splits large files into multipart parts.
 	rcloneUploadTimeout = 20 * time.Minute
+
+	// HTTP downloads are retried like external commands. Each attempt is
+	// abandoned when the server stops sending bytes for downloadIdleTimeout,
+	// so a stalled connection cannot wedge the whole pass. There is no overall
+	// deadline instead, because a large image may legitimately take a long time
+	// to transfer as long as data keeps arriving.
+	downloadAttempts    = 3
+	downloadBackoffBase = 2 * time.Second
+	downloadBackoffMax  = time.Minute
+	downloadIdleTimeout = 2 * time.Minute
 )
 
 // Runner executes external commands. It is an interface so the pipeline can be
@@ -276,6 +286,20 @@ type Syncer struct {
 	Runner  Runner
 	Client  *http.Client
 	Logger  *slog.Logger
+
+	// DownloadAttempts caps how many times one source download is tried. Zero
+	// uses the default.
+	DownloadAttempts int
+	// DownloadBackoffBase is the wait before the first download retry; it
+	// doubles after each failure. Zero uses the default.
+	DownloadBackoffBase time.Duration
+	// DownloadBackoffMax caps the wait between download attempts. Zero uses
+	// the default.
+	DownloadBackoffMax time.Duration
+	// DownloadIdleTimeout aborts a download attempt that receives no data for
+	// this long. It bounds stalled connections without imposing an overall
+	// deadline on large transfers. Zero uses the default.
+	DownloadIdleTimeout time.Duration
 
 	downloadsMu sync.Mutex
 	downloads   map[string]*download
@@ -1449,18 +1473,19 @@ func (s *Syncer) release(sourceName, source string) {
 
 // fetch transfers one source file over HTTP into the work directory. It is
 // only called while the download entry is locked, so a source is transferred
-// at most once per run even when several targets need it.
+// at most once per run even when several targets need it. Transient failures are
+// retried with backoff, and an attempt that stops receiving data is abandoned,
+// so a stalled server cannot block the pass forever.
 func (s *Syncer) fetch(ctx context.Context, sourceName, source string) (string, error) {
 	dir := filepath.Join(s.Config.WorkDir, "downloads")
 	if sourceName != "" {
 		dir = filepath.Join(dir, sourceName)
 	}
 	local := filepath.Join(dir, filepath.FromSlash(source))
-	start := time.Now()
-	s.logger().Info("downloading source", "source", source, "source_name", sourceName)
 	if err := os.MkdirAll(filepath.Dir(local), 0o755); err != nil {
 		return "", err
 	}
+
 	src, ok := s.sources[sourceName]
 	if !ok {
 		return "", fmt.Errorf("unknown source %q", sourceName)
@@ -1471,34 +1496,80 @@ func (s *Syncer) fetch(ctx context.Context, sourceName, source string) (string, 
 	}
 	u := *base
 	u.Path = strings.TrimRight(u.Path, "/") + "/" + escapePath(source)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+
+	attempts := s.downloadAttemptLimit()
+	backoff := s.downloadBackoffBase()
+	var lastErr error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		lastErr = s.fetchOnce(ctx, sourceName, source, u.String(), local)
+		if lastErr == nil {
+			return local, nil
+		}
+		if ctx.Err() != nil || !retryableDownload(lastErr) {
+			return "", lastErr
+		}
+		if attempt == attempts {
+			break
+		}
+		s.logger().Warn("download failed; retrying",
+			"source", source,
+			"source_name", sourceName,
+			"attempt", attempt,
+			"attempts", attempts,
+			"backoff", backoff,
+			"err", lastErr,
+		)
+		select {
+		case <-ctx.Done():
+			return "", lastErr
+		case <-time.After(backoff):
+		}
+		backoff = min(2*backoff, s.downloadBackoffMax())
+	}
+	return "", fmt.Errorf("after %d attempt(s): %w", attempts, lastErr)
+}
+
+// fetchOnce makes one download attempt. The attempt is cancelled when no data
+// arrives for the idle timeout, which unblocks both the request and its body.
+func (s *Syncer) fetchOnce(ctx context.Context, sourceName, source, remote, local string) error {
+	start := time.Now()
+	s.logger().Info("downloading source", "source", source, "source_name", sourceName)
+
+	attemptCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	idle := time.AfterFunc(s.downloadStallTimeout(), cancel)
+	defer idle.Stop()
+
+	req, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, remote, nil)
 	if err != nil {
-		return "", err
+		return err
 	}
 	resp, err := s.client().Do(req)
 	if err != nil {
-		return "", fmt.Errorf("download %s: %w", source, err)
+		return s.downloadError(ctx, attemptCtx, source, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("download %s: HTTP %s", source, resp.Status)
+		return &downloadStatusError{source: source, status: resp.StatusCode, statusText: resp.Status}
 	}
+
 	tmp, err := os.CreateTemp(filepath.Dir(local), ".download-*")
 	if err != nil {
-		return "", err
+		return err
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	size, err := io.Copy(tmp, resp.Body)
+	size, err := io.Copy(tmp, &idleReader{r: resp.Body, timer: idle, timeout: s.downloadStallTimeout()})
 	if err != nil {
 		tmp.Close()
-		return "", fmt.Errorf("download %s: %w", source, err)
+		return s.downloadError(ctx, attemptCtx, source, err)
 	}
+	idle.Stop()
 	if err := tmp.Close(); err != nil {
-		return "", err
+		return err
 	}
 	if err := os.Rename(tmpName, local); err != nil {
-		return "", err
+		return err
 	}
 	s.logger().Info("downloaded source",
 		"source", source,
@@ -1506,7 +1577,94 @@ func (s *Syncer) fetch(ctx context.Context, sourceName, source string) (string, 
 		"bytes", size,
 		"duration", time.Since(start),
 	)
-	return local, nil
+	return nil
+}
+
+// errDownloadStalled marks an attempt abandoned because the server stopped
+// sending data. It deliberately does not wrap context.Canceled so a stall is
+// reported as a failed target, not as an interrupted run.
+var errDownloadStalled = errors.New("download stalled")
+
+// downloadError describes an attempt failure, distinguishing a stalled attempt
+// (which is retryable) from a genuinely cancelled run.
+func (s *Syncer) downloadError(ctx, attemptCtx context.Context, source string, err error) error {
+	if ctx.Err() == nil && attemptCtx.Err() != nil {
+		return fmt.Errorf("download %s: %w after %s without data", source, errDownloadStalled, s.downloadStallTimeout())
+	}
+	return fmt.Errorf("download %s: %w", source, err)
+}
+
+// idleReader resets a stall timer whenever data arrives.
+type idleReader struct {
+	r       io.Reader
+	timer   *time.Timer
+	timeout time.Duration
+}
+
+func (r *idleReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if n > 0 {
+		r.timer.Reset(r.timeout)
+	}
+	return n, err
+}
+
+// downloadStatusError reports a non-200 HTTP response. Client errors are
+// permanent: retrying a missing object only wastes the retry budget.
+type downloadStatusError struct {
+	source     string
+	status     int
+	statusText string
+}
+
+func (e *downloadStatusError) Error() string {
+	return fmt.Sprintf("download %s: HTTP %s", e.source, e.statusText)
+}
+
+// retryableDownload reports whether a failed attempt is worth retrying. Every
+// transport error (EOF, reset, stalled connection) is transient; only 4xx
+// responses are final, apart from the usual timeout and rate-limit statuses.
+func retryableDownload(err error) bool {
+	var statusErr *downloadStatusError
+	if errors.As(err, &statusErr) {
+		switch {
+		case statusErr.status == http.StatusRequestTimeout, statusErr.status == http.StatusTooManyRequests:
+			return true
+		case statusErr.status >= 400 && statusErr.status < 500:
+			return false
+		default:
+			return true
+		}
+	}
+	return true
+}
+
+func (s *Syncer) downloadAttemptLimit() int {
+	if s.DownloadAttempts > 0 {
+		return s.DownloadAttempts
+	}
+	return downloadAttempts
+}
+
+func (s *Syncer) downloadBackoffBase() time.Duration {
+	if s.DownloadBackoffBase > 0 {
+		return s.DownloadBackoffBase
+	}
+	return downloadBackoffBase
+}
+
+func (s *Syncer) downloadBackoffMax() time.Duration {
+	if s.DownloadBackoffMax > 0 {
+		return s.DownloadBackoffMax
+	}
+	return downloadBackoffMax
+}
+
+func (s *Syncer) downloadStallTimeout() time.Duration {
+	if s.DownloadIdleTimeout > 0 {
+		return s.DownloadIdleTimeout
+	}
+	return downloadIdleTimeout
 }
 
 func (s *Syncer) client() *http.Client {
